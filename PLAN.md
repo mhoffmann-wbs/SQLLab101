@@ -1,0 +1,140 @@
+# SQLLab101 – Implementation Plan
+
+An interactive, bilingual (EN/DE) web app that teaches SQL to complete beginners. Each concept is shown visually and
+step by step (rows being filtered, joined, grouped, sorted). You can then run real SQL in the browser and switch
+between SQL dialects; where the dialects differ, the app highlights it. Missions and a free sandbox let you practise.
+Sister app of `../StatLab101` (same stack and conventions). The missions and sandbox idea comes from `../MLOps_Explorer`.
+
+## Decisions
+
+| Topic       | Decision                                                                                                                                                                                                   |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framework   | SvelteKit 3 (Svelte 5, TypeScript) + `@sveltejs/adapter-static`, Vite, mdsvex for module content, d3 for scales/shapes only                                                                                |
+| Routing     | Prerendered pages: `/{lang}/{chapter}/{module}`, plus `/{lang}/missions/`, `/{lang}/missions/{id}/`, `/{lang}/sandbox/`                                                                                    |
+| Languages   | English and German, switchable on every page. All UI and prose is translated. **Table/column names and data stay English** in both languages. The text never names a target audience.                      |
+| Dialects    | **PostgreSQL** (PGlite) and **SQLite** run for real in a Web Worker. **MySQL** is "notes" mode: it shows MySQL syntax, highlights the differences and runs the closest equivalent query, clearly labelled. |
+| Visuals     | A pure-TS **teaching engine** for a SQL subset produces the intermediate tables per execution step, which the UI animates. Its results are cross-checked against the real engines in tests.                |
+| Curriculum  | Full analyst path, from "what is a table" to transactions (see Chapters)                                                                                                                                   |
+| Data        | One fictional storyline database that grows over the chapters                                                                                                                                              |
+| Practice    | Result-checked **missions** (story, goals, progressive hints, solution) + a free **sandbox** (full DB, schema browser, query history, dialect switch)                                                      |
+| Module text | Short intuition → visual step-through → run it yourself (SQL panel) → "Try this" tasks → dialect notes → short takeaway                                                                                    |
+| Presenter   | None. The app is for self-study; the step controls in the visuals are enough.                                                                                                                              |
+| Persistence | Dialect choice, mission progress, sandbox history in `localStorage` (with reset)                                                                                                                           |
+| Tests       | Vitest: teaching engine, dialect table, result comparison, dataset rendering; cross-engine checks (teaching engine vs PGlite vs SQLite in Node); every mission's reference solution                        |
+| Deploy      | GitHub Actions → GitHub Pages (base path `/SQLLab101`)                                                                                                                                                     |
+
+Assumptions (change them if you like):
+
+- English is the default language: `/` redirects to `/en/` (or `/de/` if the browser language is German).
+- Light and dark themes, following the OS setting with a manual toggle (as in StatLab).
+- PostgreSQL is the default dialect.
+
+## Architecture (target)
+
+```
+src/lib/
+  sql/
+    engines/     Engine interface { dialect, exec(sql) → { columns, rows, rowsAffected, error }, reset(snapshot) }
+                 pglite.ts, sqlite.ts; one Web Worker, engines created lazily per dialect
+    dialects/    feature table: LIMIT/FETCH, string concat, ILIKE, date/time functions, SERIAL/AUTOINCREMENT,
+                 booleans, identifier quoting, UPSERT, integer division, … → syntax per dialect + note {en,de};
+                 MySQL = syntax + note + mapping to the equivalent that actually runs
+    teach/       pure TS: tokenizer → parser (subset AST) → step planner
+                 (FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT),
+                 emitting an intermediate table + row provenance per step. UI-free.
+    dataset/     storyline schema + seed rows as data (single source), rendered to DDL/INSERT per dialect;
+                 chapter snapshots (which tables/rows exist at which point in the story)
+    compare.ts   result-set comparison: order-sensitive only if the reference has ORDER BY;
+                 normalises numeric types, booleans and NULL across engines
+  viz/           from StatLab where useful (Chart, axes, Legend, Tooltip) + new: TableView (row/column
+                 highlight, added/removed/changed states), StepPlayer (play/step/back over teach steps),
+                 JoinMatrix/JoinVenn, GroupBuckets, SchemaDiagram (ER boxes + FK arrows), BTree (indexes)
+  ui/            from StatLab (Slider, SegmentedControl, Button, TryThis, ThemeToggle, …) + DialectSwitch
+  editor/        SqlPanel: CodeMirror 6 (SQL, dialect-aware), Run, results grid, error box,
+                 "differs in <dialect>" badges from dialects/
+  modules/       module = folder (meta.ts, content.{en,de}.md, Lesson.svelte, Art.svelte); registry.ts, chapters.ts
+  missions/      definitions: id, chapter, story {en,de}, start snapshot, goals (reference query, or a predicate
+                 query on DB state for DML/DDL), hints {en,de}[], reference solution; progress store
+  i18n/, paths.ts   as in StatLab
+routes/[lang=lang]/  home, [chapter]/, [chapter]/[module]/, missions/, missions/[id]/, sandbox/
+```
+
+Key rules:
+
+- **One global dialect.** It's a store persisted in localStorage, with a switch in the header. A SQL snippet in content
+  is written once, plus per-dialect overrides where needed; any override automatically shows a "differs" badge.
+- **The teaching engine is never the source of truth for results.** Every example query a module visualises is run in
+  Vitest on the teaching engine, PGlite and SQLite (all in Node), and the results must match.
+- **MySQL is never claimed to have run.** The UI says "ran the PostgreSQL/SQLite equivalent".
+- **Missions start from a fresh DB** built from a dataset snapshot. Vitest plays each mission's reference solution on
+  both real engines and asserts that every goal passes and at least one goal is open at the start.
+- WASM engines load only in the browser (worker), never during prerender.
+
+## Storyline (open: confirm)
+
+Proposal: a small online bookshop. Its tables are `customers`, `orders`, `order_items`, `books`, `authors`,
+`categories` and `employees` (`manager_id` for self-joins). The data is small enough to show whole tables in the
+visuals (about 8–20 rows per table) and includes deliberate NULLs, duplicates and edge cases for the NULL and JOIN
+chapters.
+
+## Chapters
+
+1. **Tables & databases**: table, row, column, data types, schema browser
+2. **SELECT basics**: columns, `*`, aliases, expressions, `DISTINCT`, `LIMIT`
+3. **Filtering & sorting**: `WHERE`, comparison, `AND/OR/NOT`, `IN`, `BETWEEN`, `LIKE`, `ORDER BY`
+4. **NULL**: three-valued logic, `IS NULL`, `COALESCE`, NULL in comparisons
+5. **Functions & expressions**: string, number and date functions, `CASE`, casting (the biggest dialect differences)
+6. **Aggregation**: `COUNT/SUM/AVG/MIN/MAX`, `GROUP BY`, `HAVING`, logical execution order
+7. **JOINs**: inner, left/right/full, self, cross; row-matching animation
+8. **Subqueries & CTEs**: scalar, `IN`/`EXISTS`, correlated, `WITH`
+9. **Set operations**: `UNION [ALL]`, `INTERSECT`, `EXCEPT`
+10. **Window functions**: `OVER`, `PARTITION BY`, ranking, running totals, `LAG/LEAD`
+11. **Changing data**: `INSERT`, `UPDATE`, `DELETE`, UPSERT per dialect
+12. **Creating tables**: types, constraints, primary/foreign keys
+13. **Modelling & normalisation**: relationships, 1NF–3NF by example
+14. **Indexes & EXPLAIN**: full scan vs B-tree lookup, reading a plan
+15. **Transactions**: `BEGIN/COMMIT/ROLLBACK`, two sessions side by side
+
+## Phases
+
+Each phase ends with a deployable state.
+
+### Phase 0 – Scaffolding ✅ (2026-12-14)
+
+- [x] Copy the StatLab setup: package.json, vite/ts/eslint/prettier configs, app.html, app.css theme tokens,
+      hooks.server.ts, params.ts, paths.ts, i18n, ui/, the viz basics, registry + chapters, routes, scripts
+      (screenshot, a11y-audit), deploy workflow with `BASE_PATH=/SQLLab101`. Leave out stats/, python/ and gen_fixtures.
+- [x] `git init`, landing page with chapter cards, one placeholder module end to end
+      (`tables/what-is-a-table`: static `books` table with row/column highlighting; replace it with the
+      TableView/StepPlayer version in Phase 2). Chapter tile art is a generic `TableArt` with per-chapter variants.
+      Not copied yet: the remaining StatLab viz components (copy them when a module needs them).
+
+### Phase 1 – Engines, dataset, dialects
+
+- [ ] Choose the SQLite build (sql.js vs wa-sqlite: it must run in the worker **and** in Node tests)
+- [ ] Engine worker + PGlite/SQLite adapters, lazy loading, reset to snapshot
+- [ ] Storyline dataset + per-dialect DDL/INSERT rendering; tests that both engines load it identically
+- [ ] Dialect feature table + DialectSwitch + persisted store
+- [ ] SqlPanel (CodeMirror, Run, results grid, errors, differs-badges); `compare.ts` with tests
+
+### Phase 2 – Teaching engine + chapters 1–3
+
+- [ ] `teach/` tokenizer, parser, step planner for SELECT/WHERE/ORDER BY/LIMIT; cross-engine test harness
+- [ ] TableView, StepPlayer, SchemaDiagram
+- [ ] Chapters 1–3 (one module at a time, both languages)
+
+### Phase 3 – Missions + sandbox
+
+- [ ] Mission model, runner, goals, hints, progress; mission tests on both engines
+- [ ] Mission pages + missions for chapters 1–3
+- [ ] Sandbox page (schema browser, history, reset)
+
+### Phase 4 – Chapters 4–7 (NULL, functions, aggregation, JOINs) + their missions
+
+### Phase 5 – Chapters 8–10 (subqueries/CTEs, set operations, window functions) + their missions
+
+### Phase 6 – Chapters 11–15 (DML, DDL, modelling, indexes/EXPLAIN, transactions) + their missions
+
+## Additional examples (backlog)
+
+_(Ideas for second/third examples inside existing modules go here.)_
