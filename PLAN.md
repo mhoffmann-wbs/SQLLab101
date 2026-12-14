@@ -143,11 +143,15 @@ Learned in Phases 1–2 (use in the content):
 - Later: upgrade `tables/what-is-a-table` (Phase 0 placeholder) to TableView; a MySQL-mode test for the teaching
   engine's MySQL rules (no engine to cross-check against).
 
-### Phase 3 – Missions + sandbox
+### Phase 3 – Missions + sandbox ✅ (2026-12-14)
 
-- [ ] Mission model, runner, goals, hints, progress; mission tests on both engines
-- [ ] Mission pages + missions for chapters 1–3
-- [ ] Sandbox page (schema browser, history, reset)
+- [x] Mission model, runner, goals, hints, progress; mission tests on both engines. Goals are reference queries
+      compared by result; feedback names the closest open goal and what differs (columns, names, rows, order).
+      Separate browser databases per use (`lessons`, `mission`, `sandbox`).
+- [x] Mission pages + missions for chapters 1–3 (two per chapter, EN/DE); links from home, sidebar, chapter pages
+- [x] Sandbox page (schema browser, history, reset)
+- Later: "state" goals for DML/DDL missions (chapter 11+): a check query on your database vs the same query after
+  the reference solution on a scratch database. A "step through your query" StepPlayer on mission pages.
 
 ### Phase 4 – Chapters 4–7 (NULL, functions, aggregation, JOINs) + their missions
 

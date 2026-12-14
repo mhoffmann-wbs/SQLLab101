@@ -5,7 +5,8 @@
 	import { t } from '#lib/i18n/index.ts';
 	import { chapters } from '#lib/modules/chapters.ts';
 	import { modulesOf } from '#lib/modules/registry.ts';
-	import { chapterHref } from '#lib/paths.ts';
+	import { chapterHref, missionsHref, sandboxHref } from '#lib/paths.ts';
+	import { missions } from '#lib/missions/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -21,6 +22,16 @@
 <section class="hero">
 	<h1>{t(lang, 'site.tagline')}</h1>
 	<p>{t(lang, 'site.intro')}</p>
+	<div class="practice">
+		<a class="panel" href={missionsHref(lang)}>
+			<strong><span aria-hidden="true">◎</span> {t(lang, 'nav.missions')}</strong>
+			<span>{t(lang, 'home.missions', { n: missions.length })}</span>
+		</a>
+		<a class="panel" href={sandboxHref(lang)}>
+			<strong><span aria-hidden="true">▤</span> {t(lang, 'nav.sandbox')}</strong>
+			<span>{t(lang, 'home.sandbox')}</span>
+		</a>
+	</div>
 </section>
 
 <ol class="tile-grid">
@@ -57,6 +68,30 @@
 		font-size: 1.15rem;
 		color: var(--ink-2);
 		margin: 0;
+	}
+	.practice {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+		gap: 0.75rem;
+		margin-top: 1.5rem;
+	}
+	.practice a {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		padding: 0.8rem 1rem;
+		color: inherit;
+		text-decoration: none;
+	}
+	.practice a:hover {
+		border-color: var(--accent);
+	}
+	.practice strong {
+		color: var(--accent);
+	}
+	.practice span {
+		color: var(--ink-2);
+		font-size: 0.95rem;
 	}
 	.num {
 		font-size: 0.85rem;

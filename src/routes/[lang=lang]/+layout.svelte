@@ -5,7 +5,14 @@
 	import { langs, langNames, t } from '#lib/i18n/index.ts';
 	import { chapters } from '#lib/modules/chapters.ts';
 	import { modulesOf } from '#lib/modules/registry.ts';
-	import { chapterHref, homeHref, moduleHref, switchLangHref } from '#lib/paths.ts';
+	import {
+		chapterHref,
+		homeHref,
+		missionsHref,
+		moduleHref,
+		sandboxHref,
+		switchLangHref
+	} from '#lib/paths.ts';
 	import ThemeToggle from '#lib/ui/ThemeToggle.svelte';
 	import DialectSwitch from '#lib/ui/DialectSwitch.svelte';
 	import { dialect } from '#lib/sql/dialect.svelte.ts';
@@ -19,6 +26,7 @@
 	onMount(() => dialect.load());
 
 	const isCurrent = (href: string) => page.url.pathname === href;
+	const inMissions = $derived(page.route.id?.startsWith('/[lang=lang]/missions') ?? false);
 
 	// Chapters start collapsed; the one you are in always stays open.
 	let expanded = $state<Record<string, boolean>>({});
@@ -27,7 +35,7 @@
 
 <svelte:head>
 	{#each langs as l (l)}
-		<link rel="alternate" hreflang={l} href={switchLangHref(page.params, l)} />
+		<link rel="alternate" hreflang={l} href={switchLangHref(page.route.id, page.params, l)} />
 	{/each}
 </svelte:head>
 
@@ -46,7 +54,7 @@
 	<nav class="langs" aria-label={t(lang, 'nav.language')}>
 		{#each langs as l (l)}
 			<a
-				href={switchLangHref(page.params, l)}
+				href={switchLangHref(page.route.id, page.params, l)}
 				hreflang={l}
 				lang={l}
 				aria-current={l === lang ? 'true' : undefined}
@@ -62,6 +70,28 @@
 
 <div class="shell">
 	<aside id="sidebar" class:open={menuOpen}>
+		<nav aria-label={t(lang, 'nav.practice')}>
+			<ul class="practice">
+				<li>
+					<a
+						href={missionsHref(lang)}
+						aria-current={inMissions ? 'page' : undefined}
+						class="chapter-link"
+					>
+						<span class="icon" aria-hidden="true">◎</span>{t(lang, 'nav.missions')}
+					</a>
+				</li>
+				<li>
+					<a
+						href={sandboxHref(lang)}
+						aria-current={isCurrent(sandboxHref(lang)) ? 'page' : undefined}
+						class="chapter-link"
+					>
+						<span class="icon" aria-hidden="true">▤</span>{t(lang, 'nav.sandbox')}
+					</a>
+				</li>
+			</ul>
+		</nav>
 		<nav aria-label={t(lang, 'nav.chapters')}>
 			<ol class="chapters">
 				{#each chapters as c (c.id)}
@@ -191,6 +221,17 @@
 	main {
 		padding: 2rem clamp(1rem, 4vw, 3rem) 4rem;
 		min-width: 0;
+	}
+	.practice {
+		list-style: none;
+		margin: 0 0 0.75rem;
+		padding: 0 0 0.75rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.icon {
+		color: var(--accent);
+		width: 1.1em;
+		text-align: center;
 	}
 	ol {
 		list-style: none;

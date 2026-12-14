@@ -109,6 +109,63 @@ export default {
 	'controls.step': 'Schritt',
 	'controls.reset': 'Zurücksetzen',
 	'controls.newSeed': 'Neuer Zufallslauf',
+	'home.missions':
+		'{n} kleine Aufträge im Buchladen. Deine Abfragen werden mit den Zielen abgeglichen.',
+	'home.sandbox': 'Die ganze Datenbank, um alles auszuprobieren, mit Verlauf und Zurücksetzen.',
+	'nav.practice': 'Üben',
+	'nav.missions': 'Missionen',
+	'nav.sandbox': 'Sandbox',
+	'missions.title': 'Missionen',
+	'missions.intro':
+		'Kleine Aufträge im Buchladen. Jede Mission erzählt dir, was jemand braucht; die Abfragen schreibst du. Die Mission prüft deine Ergebnisse, also zählt jede Abfrage, die die richtigen Zeilen liefert.',
+	'missions.chapterLink': 'Zuerst lernen: Kapitel {n}, {chapter}',
+	'missions.goalCount': '{n} Ziele',
+	'missions.progress': '{done} von {n} Zielen erreicht',
+	'missions.complete': 'Geschafft',
+	'missions.forChapter': 'Missionen zu diesem Kapitel',
+	'missions.goals': 'Ziele',
+	'missions.goalDone': 'erreicht',
+	'missions.goalOpen': 'offen',
+	'missions.reached': 'Ziel erreicht: {goal}',
+	'missions.reachedMany': '{n} Ziele erreicht',
+	'missions.success': 'Mission geschafft!',
+	'missions.next': 'Nächste Mission: {title}',
+	'missions.allDone': 'Zurück zu allen Missionen',
+	'missions.hints': 'Tipps',
+	'missions.hint': 'Tipp zeigen ({shown}/{n})',
+	'missions.anotherHint': 'Noch ein Tipp ({shown}/{n})',
+	'missions.solution': 'Lösung zeigen',
+	'missions.hideSolution': 'Lösung verbergen',
+	'missions.useQuery': 'In den Editor',
+	'missions.restart': 'Mission neu starten',
+	'missions.restartDone': 'Die Mission beginnt von vorn: Ziele gelöscht, Datenbank zurückgesetzt.',
+	'missions.changed':
+		'Du hast die Daten verändert, die Ziele beziehen sich aber auf die ursprünglichen Daten. „Mission neu starten“ stellt sie wieder her.',
+	'missions.feedbackNoResult':
+		'Diese Abfrage hat keine Tabelle geliefert und kann daher kein Ziel erreichen. Ziele brauchen ein SELECT.',
+	'missions.feedbackColumns':
+		'Nächstes Ziel: „{goal}“. Es braucht {expected} Spalten; dein Ergebnis hat {actual}.',
+	'missions.feedbackNames': 'Nächstes Ziel: „{goal}“. Es braucht die Spalten {names}.',
+	'missions.feedbackRowCount':
+		'Nächstes Ziel: „{goal}“. Es braucht {expected} Zeilen; dein Ergebnis hat {actual}.',
+	'missions.feedbackOrder':
+		'Nächstes Ziel: „{goal}“. Die Zeilen stimmen, aber nicht in der Reihenfolge, die das Ziel verlangt.',
+	'missions.feedbackRows':
+		'Nächstes Ziel: „{goal}“. Die Form passt, aber einige Werte sind anders. Prüf deine Bedingungen.',
+	'missions.feedbackNone': 'Dieses Ergebnis passt zu keinem offenen Ziel.',
+	'sandbox.title': 'Sandbox',
+	'sandbox.intro':
+		'Die ganze Datenbank des Buchladens, nur für dich. Probier alles aus, auch Daten ändern oder löschen: „Datenbank zurücksetzen“ stellt alles wieder her. Deine Abfragen bleiben unten im Verlauf.',
+	'sandbox.schema': 'Tabellen',
+	'sandbox.schemaHint':
+		'Wähle eine Tabelle, um ihre Spalten zu sehen, oder schreib eine Abfrage dafür in den Editor.',
+	'sandbox.diagram': 'Diagramm der Tabellen im Buchladen',
+	'sandbox.query': 'Diese Tabelle abfragen',
+	'sandbox.rows': '{n} Zeilen',
+	'sandbox.history': 'Verlauf',
+	'sandbox.historyEmpty': 'Abfragen, die du ausführst, erscheinen hier.',
+	'sandbox.clearHistory': 'Verlauf löschen',
+	'sandbox.failed': 'Fehler',
 	'notFound.title': 'Seite nicht gefunden',
 	'notFound.back': 'Zurück zur Startseite'
 } satisfies Record<keyof typeof en, string>;

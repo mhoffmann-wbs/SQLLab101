@@ -2,18 +2,52 @@
 	Editable, runnable SQL example. Shows the snippet in the selected dialect, runs it on the real
 	engine (MySQL: the PostgreSQL equivalent, labelled), and lists the dialect differences.
 -->
+<script lang="ts" module>
+	import type { Dialect, ExecOutcome, Runnable } from '#lib/sql/types.ts';
+
+	/** What a run produced; missions check it against their goals, the sandbox keeps a history. */
+	export interface RunEvent {
+		sql: string;
+		dialect: Dialect;
+		ranOn: Runnable;
+		outcome: ExecOutcome;
+	}
+</script>
+
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, untrack, type Snippet } from 'svelte';
 	import { currentLang, t } from '#lib/i18n/index.ts';
 	import { dialect } from '#lib/sql/dialect.svelte.ts';
 	import { features } from '#lib/sql/dialects/features.ts';
 	import { resolveSnippet, textFor, type SqlSnippet } from '#lib/sql/dialects/snippet.ts';
 	import { isStarted, resetDatabase, runSql } from '#lib/sql/engines/client.ts';
-	import { dialectNames, dialects, type ExecOutcome, type Runnable } from '#lib/sql/types.ts';
+	import { dialectNames, dialects, type DbName } from '#lib/sql/types.ts';
 	import ResultGrid from './ResultGrid.svelte';
 	import type { SqlEditor } from './codemirror.ts';
 
-	let { snippet }: { snippet: SqlSnippet } = $props();
+	interface Props {
+		snippet: SqlSnippet;
+		/** Which browser database to run on (missions and the sandbox have their own). */
+		db?: DbName;
+		/** Runs before each query, e.g. to compute a mission's expected results on a fresh database. */
+		prepare?: (target: Runnable) => Promise<void>;
+		onran?: (event: RunEvent) => void;
+		/** Called after "Reset database". */
+		onreset?: () => void;
+		/** Minimum editor height in lines (the sandbox wants room to write). */
+		lines?: number;
+		/** Shown between the buttons and the result (a mission's feedback on your run). */
+		status?: Snippet;
+	}
+	let {
+		snippet,
+		db = 'lessons',
+		prepare,
+		onran,
+		onreset,
+		lines = 1,
+		status: statusSlot
+	}: Props = $props();
 
 	const lang = $derived(currentLang());
 	const resolved = $derived(resolveSnippet(snippet, dialect.current));
@@ -64,12 +98,20 @@
 		});
 	});
 
+	/** Replaces the query (history entries, mission solutions); counts as your own edit. */
+	export function setQuery(text: string) {
+		code = text;
+		edited = text !== resolved.shown;
+		editor?.setText(text);
+		editor?.view.focus();
+	}
+
 	async function run() {
 		if (status !== 'idle') return;
 		const d = dialect.current;
 		const target: Runnable = d === 'mysql' ? 'postgres' : d;
 		const sql = d === 'mysql' && !edited ? resolved.run : code;
-		status = isStarted(target) ? 'running' : 'starting';
+		status = isStarted(target, db) ? 'running' : 'starting';
 		ranOn = target;
 		dbMessage = '';
 		note =
@@ -79,18 +121,21 @@
 						lang,
 						edited ? 'sql.mysqlEdited' : resolved.differs ? 'sql.mysqlEquivalent' : 'sql.mysqlSame'
 					);
-		outcome = await runSql(target, sql);
+		await prepare?.(target);
+		outcome = await runSql(target, sql, db);
 		status = 'idle';
+		onran?.({ sql, dialect: d, ranOn: target, outcome });
 	}
 
 	async function resetDb() {
 		const d = dialect.current;
 		const target: Runnable = d === 'mysql' ? 'postgres' : d;
-		status = isStarted(target) ? 'running' : 'starting';
-		await resetDatabase(target);
+		status = isStarted(target, db) ? 'running' : 'starting';
+		await resetDatabase(target, db);
 		status = 'idle';
 		outcome = null;
 		dbMessage = t(lang, 'sql.dbReset');
+		onreset?.();
 	}
 
 	function resetQuery() {
@@ -112,7 +157,7 @@
 		{/if}
 	</div>
 
-	<div class="editor">
+	<div class="editor" style:--lines={lines}>
 		{#if !editor}<pre class="fallback">{code}</pre>{/if}
 		<div bind:this={host}></div>
 	</div>
@@ -125,6 +170,8 @@
 		<button onclick={resetQuery} disabled={!edited}>{t(lang, 'sql.resetQuery')}</button>
 		<button onclick={resetDb} disabled={status !== 'idle'}>{t(lang, 'sql.resetDb')}</button>
 	</div>
+
+	{@render statusSlot?.()}
 
 	<div class="output" aria-live="polite">
 		{#if status === 'starting'}
@@ -223,7 +270,10 @@
 		border: 1px solid var(--border);
 		border-radius: 6px;
 		overflow: hidden;
-		min-height: 3rem;
+		min-height: calc(var(--lines, 1) * 1.45rem + 1.5rem);
+	}
+	.editor :global(.cm-editor) {
+		min-height: calc(var(--lines, 1) * 1.45rem + 1.5rem);
 	}
 	.fallback {
 		margin: 0;

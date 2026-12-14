@@ -5,6 +5,12 @@ export type Dialect = (typeof dialects)[number];
 /** Dialects with a real engine in the browser. MySQL is shown as syntax + notes only. */
 export type Runnable = 'postgres' | 'sqlite';
 
+/**
+ * Separate databases in the browser, so changes made in one place never leak into another:
+ * the SQL panels in the modules, the mission you are playing, and the sandbox.
+ */
+export type DbName = 'lessons' | 'mission' | 'sandbox';
+
 export const dialectNames: Record<Dialect, string> = {
 	postgres: 'PostgreSQL',
 	sqlite: 'SQLite',

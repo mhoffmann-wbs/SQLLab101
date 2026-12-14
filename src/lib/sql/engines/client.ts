@@ -1,12 +1,12 @@
 // Browser-side access to the engine worker. The worker is created on the first call, never during
 // prerendering, so components may import this module freely.
-import type { ExecOutcome, Runnable } from '../types.ts';
+import type { DbName, ExecOutcome, Runnable } from '../types.ts';
 import type { WorkerRequest, WorkerResponse } from './engine.worker.ts';
 
 let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, (r: WorkerResponse) => void>();
-const started = new Set<Runnable>();
+const started = new Set<string>();
 
 function getWorker(): Worker {
 	if (!worker) {
@@ -34,20 +34,24 @@ function send(request: Request): Promise<WorkerResponse> {
 }
 
 /** True once an engine has answered at least once (so the UI can say "starting…" the first time). */
-export function isStarted(dialect: Runnable): boolean {
-	return started.has(dialect);
+export function isStarted(dialect: Runnable, db: DbName = 'lessons'): boolean {
+	return started.has(`${dialect}/${db}`);
 }
 
-export async function runSql(dialect: Runnable, sql: string): Promise<ExecOutcome> {
-	const r = await send({ type: 'exec', dialect, sql });
-	started.add(dialect);
+export async function runSql(
+	dialect: Runnable,
+	sql: string,
+	db: DbName = 'lessons'
+): Promise<ExecOutcome> {
+	const r = await send({ type: 'exec', dialect, db, sql });
+	started.add(`${dialect}/${db}`);
 	if (r.type === 'exec') return r.outcome;
 	return { ok: false, error: r.type === 'error' ? r.error : 'Unexpected response', ms: 0 };
 }
 
-/** Restores the bookshop dataset in `dialect`, undoing every change made so far. */
-export async function resetDatabase(dialect: Runnable): Promise<void> {
-	const r = await send({ type: 'reset', dialect });
-	started.add(dialect);
+/** Restores the bookshop dataset in one database, undoing every change made so far. */
+export async function resetDatabase(dialect: Runnable, db: DbName = 'lessons'): Promise<void> {
+	const r = await send({ type: 'reset', dialect, db });
+	started.add(`${dialect}/${db}`);
 	if (r.type === 'error') throw new Error(r.error);
 }

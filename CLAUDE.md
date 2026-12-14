@@ -51,13 +51,16 @@ CI (`.github/workflows/deploy.yml`) runs check, lint, test and build. On `main` 
 ## Architecture
 
 Built so far: the StatLab shell, `sql/` (engines, dataset, dialects, teaching engine), `editor/SqlPanel`, the step
-visuals. **Planned** (see PLAN.md): missions, sandbox, teaching-engine support for later chapters.
+visuals, missions and the sandbox. **Planned** (see PLAN.md): teaching-engine support for later chapters, DML goals
+for missions.
 
 - **`src/lib/sql/`**: UI-free TypeScript (except `dialect.svelte.ts`). Types in `types.ts`.
   - `engines/`: a common `Engine` interface (`exec` → one `StatementResult` per statement, SQL errors returned as
     `ok: false`, never thrown) over PGlite (`pglite.ts`) and sql.js (`sqlite.ts`). In the browser they live in one
-    Web Worker (`engine.worker.ts`, created on the first `runSql`/`resetDatabase` call in `client.ts`; requests are
-    queued per engine, each engine loads the dataset on start). Tests use `node.ts` (`createNodeEngine`).
+    Web Worker (`engine.worker.ts`, created on the first `runSql`/`resetDatabase` call in `client.ts`). There is one
+    engine per dialect **and named database** (`DbName`: `lessons` for module panels, `mission`, `sandbox`), so
+    changes never leak between them; each is created lazily (≈ 20 MB and 0.5 s per extra PGlite), loads the dataset
+    on start, and its requests are queued. Tests use `node.ts` (`createNodeEngine`).
     Normalisation: PostgreSQL dates stay ISO strings (custom parsers), bigint → number, NUMERIC stays a string;
     SQLite column kinds are inferred from values. `vite.config.ts` excludes PGlite from dep optimisation.
   - `dialects/`: `features.ts` (syntax per dialect + `{en,de}` note; claims are checked against both engines in
@@ -82,8 +85,8 @@ visuals. **Planned** (see PLAN.md): missions, sandbox, teaching-engine support f
   - The teaching engine is never the source of truth. `teach/crosscheck.test.ts` runs `corpus.ts` and every
     module's `examples.ts` on the teaching engine, PGlite and SQLite; the results must match (order too if the
     query sorts or limits, so an example's ORDER BY must sort completely: add `, id`).
-  - Every mission's reference solution is played in Vitest on both real engines. Each goal must pass, and at least one
-    goal must be open at the start.
+  - `missions/missions.test.ts` plays every mission on both real engines: all goal queries as one script reach every
+    goal, each returns rows, and neither the start query nor `SELECT * FROM <table>` reaches all goals.
   - The dialect is one global store (`sql/dialect.svelte.ts`: `dialect.current`, `dialect.set()`), loaded from
     localStorage in the `[lang]` layout and switched by `ui/DialectSwitch` in the header.
 - **Modules**: the StatLab pattern. A module is a folder `src/lib/modules/<chapter>/<slug>/` with `meta.ts`,
@@ -94,11 +97,19 @@ visuals. **Planned** (see PLAN.md): missions, sandbox, teaching-engine support f
   `src/lib/i18n/{en,de}.ts`, which must have the same keys. `registry.test.ts` checks that every module has
   content in both languages. Chapters are fixed in `chapters.ts`. Tile art (`Art.svelte`, `ui/ChapterArt.svelte`)
   uses `ui/TableArt.svelte` + the `art.css` vocabulary.
-- **Missions** (planned, `src/lib/missions/`): story, start snapshot, goals, progressive hints `{en,de}`, reference solution;
-  progress in localStorage. **Sandbox**: full DB, schema browser, query history, reset.
+- **Missions** (`src/lib/missions/`, one file per chapter, listed in `index.ts`): `{ id: '<chapter>-<slug>', story,
+goals, hints, success, start }`, texts `{en,de}` with `code`/**bold** (rendered by `ui/RichText`). A goal is a
+  reference query: it's reached when one of your result sets matches its result (`check.ts`, via `compare.ts`;
+  ordered only if the reference sorts, column names only with `names: true`, so avoid ties in ordered goals and
+  don't sort in a goal whose dialect variants differ in sorting). The page (`routes/[lang]/missions/[id]/Mission.svelte`)
+  resets the `mission` database and computes the references before your first run on an engine; `feedback()` names
+  the closest open goal and what differs. Progress (reached goal ids) in localStorage (`progress.svelte.ts`).
+  **Sandbox** (`routes/[lang]/sandbox`): `sandbox` database, schema diagram, history in localStorage.
 - **editor/**: `SqlPanel` (`<SqlPanel snippet={…} />` in content) is the one place where SQL gets run. CodeMirror is
   set up in `codemirror.ts` and imported dynamically on mount; a `<pre>` shows the query until then (prerender).
-  The panel follows the dialect switch until you edit the query. `ResultGrid` renders one result set.
+  The panel follows the dialect switch until you edit the query. Props for pages: `db`, `prepare` (awaited before a
+  run), `onran`, `onreset`, `lines`, a `status` snippet (shown above the result); `setQuery()` via `bind:this`.
+  `ResultGrid` renders one result set.
 - **viz/**: `StepPlayer` (`<StepPlayer sql={examples.x} start="where" />`: clause highlight, step chips, explanation,
   back/next/play, live editing; reads `sql` once, so wrap it in `{#key}` if a control changes the query),
   `TableView` (one `StepTable`; rows keyed by id with `animate:flip`; verdict column, used/new/sort-key columns,
@@ -121,7 +132,7 @@ every rebuild**: it indexes `build/` at startup, so new hashed CSS/JS files retu
 
 Check both languages, both themes, a narrow width (`W=500`) and every dialect. `/dev/sql`, `/dev/steps` and `/dev/schema` (dev server only) are test benches; `/dev/sql` has SQL
 panels for every case: same/different per dialect, DML, several statements, an error. To switch the dialect in a
-script, set the header `select`'s value and dispatch a `change` event. Don't reload the page: that ends the script.
+script, set the header `select`'s value and dispatch a `change` event with `bubbles: true` (Svelte delegates it to the root). Don't reload the page: that ends the script.
 
 ## Subagents
 
