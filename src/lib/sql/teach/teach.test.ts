@@ -260,6 +260,13 @@ describe('functions, grouping and joins', () => {
 		expect(new Set(ids).size).toBe(ids.length);
 	});
 
+	it('FULL JOIN fails in MySQL', () => {
+		const sql =
+			'SELECT b.title, c.name FROM books b FULL JOIN categories c ON c.id = b.category_id';
+		expect(teachError(() => run(sql, 'mysql')).message).toMatch(/UNION/);
+		expect(run(sql).result.rows).toHaveLength(17);
+	});
+
 	it('reports an ambiguous column like the engine does', () => {
 		const sql = 'SELECT id FROM books JOIN authors ON authors.id = books.author_id';
 		expect(teachError(() => run(sql)).message).toBe('column reference "id" is ambiguous');

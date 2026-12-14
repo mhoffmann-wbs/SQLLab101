@@ -1,6 +1,9 @@
 // All missions in play order (chapter order, then the order in each chapter file).
 import { chapters } from '#lib/modules/chapters.ts';
+import aggregation from './aggregation.ts';
 import filtering from './filtering.ts';
+import functions from './functions.ts';
+import joins from './joins.ts';
 import nullMissions from './null.ts';
 import select from './select.ts';
 import tables from './tables.ts';
@@ -8,7 +11,15 @@ import type { Mission } from './types.ts';
 
 export type { Goal, Mission } from './types.ts';
 
-const all = [...tables, ...select, ...filtering, ...nullMissions];
+const all = [
+	...tables,
+	...select,
+	...filtering,
+	...nullMissions,
+	...functions,
+	...aggregation,
+	...joins
+];
 
 export const missions: Mission[] = chapters.flatMap((c) => all.filter((m) => m.chapter === c.id));
 

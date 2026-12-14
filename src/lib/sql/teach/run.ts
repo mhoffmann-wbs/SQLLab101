@@ -317,6 +317,13 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 
 	// --- JOIN ---
 	for (const j of stmt.joins) {
+		if (j.type === 'full' && dialect === 'mysql') {
+			fail(
+				'MySQL has no FULL JOIN. Combine a LEFT JOIN and a RIGHT JOIN with UNION.',
+				'runtime',
+				j.span.start
+			);
+		}
 		const leftWidth = cols.length;
 		const right = addTable(j, j.span.start);
 		const used = new Set<number>();

@@ -126,13 +126,100 @@ export const features = {
 	addDays: {
 		title: { en: 'Adding days to a date', de: 'Tage zu einem Datum addieren' },
 		syntax: {
-			postgres: "ordered_on + INTERVAL '7 days'",
+			postgres: 'ordered_on + 7',
 			sqlite: "date(ordered_on, '+7 days')",
 			mysql: 'DATE_ADD(ordered_on, INTERVAL 7 DAY)'
 		},
 		note: {
-			en: 'Date arithmetic is one of the biggest differences between dialects. In PostgreSQL, date + 7 also works.',
-			de: 'Rechnen mit Datumswerten ist einer der größten Unterschiede zwischen den Dialekten. In PostgreSQL geht auch datum + 7.'
+			en: "Date arithmetic is one of the biggest differences between dialects. In PostgreSQL, a date + 7 is a date 7 days later; + INTERVAL '7 days' gives a timestamp instead. In SQLite, ordered_on + 7 doesn't fail: it reads the text '2024-01-05' as the number 2024 and gives 2031.",
+			de: "Rechnen mit Datumswerten ist einer der größten Unterschiede zwischen den Dialekten. In PostgreSQL ist ein Datum + 7 das Datum 7 Tage später; + INTERVAL '7 days' liefert stattdessen einen Zeitstempel. In SQLite schlägt ordered_on + 7 nicht fehl: Es liest den Text '2024-01-05' als die Zahl 2024 und liefert 2031."
+		}
+	},
+	dateDiff: {
+		title: { en: 'Days between two dates', de: 'Tage zwischen zwei Datumswerten' },
+		syntax: {
+			postgres: "DATE '2025-01-01' - joined_on",
+			sqlite: "julianday('2025-01-01') - julianday(joined_on)",
+			mysql: "DATEDIFF('2025-01-01', joined_on)"
+		},
+		note: {
+			en: 'In PostgreSQL, one date minus another is the number of days between them. SQLite turns both into day numbers with julianday() (the result is a decimal number). MySQL has DATEDIFF().',
+			de: 'In PostgreSQL ergibt ein Datum minus ein anderes die Anzahl der Tage dazwischen. SQLite macht aus beiden mit julianday() Tageszahlen (das Ergebnis ist eine Dezimalzahl). MySQL hat DATEDIFF().'
+		}
+	},
+	castInt: {
+		title: {
+			en: 'Turning a decimal into a whole number',
+			de: 'Eine Dezimalzahl in eine ganze Zahl umwandeln'
+		},
+		syntax: {
+			postgres: 'CAST(14.90 AS INTEGER)  -- 15',
+			sqlite: 'CAST(14.90 AS INTEGER)  -- 14',
+			mysql: 'CAST(14.90 AS SIGNED)  -- 15'
+		},
+		note: {
+			en: 'PostgreSQL and MySQL round to the nearest whole number. SQLite cuts the decimals off. MySQL writes SIGNED instead of INTEGER in CAST.',
+			de: 'PostgreSQL und MySQL runden auf die nächste ganze Zahl. SQLite schneidet die Nachkommastellen ab. MySQL schreibt in CAST SIGNED statt INTEGER.'
+		}
+	},
+	roundFloat: {
+		title: { en: 'Rounding exact and binary numbers', de: 'Exakte und binäre Zahlen runden' },
+		syntax: {
+			postgres: 'ROUND(22.50 * 1.19, 2)  -- 26.78',
+			sqlite: 'ROUND(22.50 * 1.19, 2)  -- 26.77',
+			mysql: 'ROUND(22.50 * 1.19, 2)  -- 26.78'
+		},
+		note: {
+			en: 'PostgreSQL and MySQL calculate with exact decimals: 26.775 rounds up. SQLite uses binary floating point numbers, where the result is 26.77499999…, so it rounds down.',
+			de: 'PostgreSQL und MySQL rechnen mit exakten Dezimalzahlen: 26,775 wird aufgerundet. SQLite nutzt binäre Gleitkommazahlen, bei denen 26,77499999… herauskommt, also wird abgerundet.'
+		}
+	},
+	textLength: {
+		title: { en: 'Length of a text', de: 'Länge eines Textes' },
+		syntax: {
+			postgres: "LENGTH('Müller')  -- 6",
+			sqlite: "LENGTH('Müller')  -- 6",
+			mysql: "CHAR_LENGTH('Müller')  -- 6"
+		},
+		note: {
+			en: 'In MySQL, LENGTH() counts bytes, so a ü counts twice (LENGTH gives 7). CHAR_LENGTH() counts characters there.',
+			de: 'In MySQL zählt LENGTH() Bytes, ein ü zählt also doppelt (LENGTH ergibt 7). CHAR_LENGTH() zählt dort Zeichen.'
+		}
+	},
+	leftChars: {
+		title: { en: 'The first characters of a text', de: 'Die ersten Zeichen eines Textes' },
+		syntax: {
+			postgres: 'LEFT(title, 5)',
+			sqlite: 'SUBSTR(title, 1, 5)',
+			mysql: 'LEFT(title, 5)'
+		},
+		note: {
+			en: 'SQLite has no LEFT() or RIGHT(). SUBSTR(text, start, length) works in all three dialects.',
+			de: 'SQLite kennt weder LEFT() noch RIGHT(). SUBSTR(text, start, länge) funktioniert in allen drei Dialekten.'
+		}
+	},
+	bareColumns: {
+		title: { en: 'Columns that are not grouped', de: 'Spalten, die nicht gruppiert sind' },
+		syntax: {
+			postgres: 'SELECT category_id, title … GROUP BY category_id  -- error',
+			sqlite: 'SELECT category_id, title … GROUP BY category_id  -- one title per group',
+			mysql: 'SELECT category_id, title … GROUP BY category_id  -- error'
+		},
+		note: {
+			en: 'A group has many titles, so which one should SQL show? PostgreSQL and MySQL refuse. SQLite takes the title from one row of the group, without saying which. Grouping by a primary key makes the other columns of that table allowed in PostgreSQL and MySQL.',
+			de: 'Eine Gruppe hat viele Titel, welchen soll SQL zeigen? PostgreSQL und MySQL lehnen ab. SQLite nimmt den Titel aus irgendeiner Zeile der Gruppe, ohne zu sagen, aus welcher. Gruppierst du nach einem Primärschlüssel, sind in PostgreSQL und MySQL auch die anderen Spalten dieser Tabelle erlaubt.'
+		}
+	},
+	aliasInHaving: {
+		title: { en: 'Aliases in HAVING', de: 'Aliasse in HAVING' },
+		syntax: {
+			postgres: 'HAVING COUNT(*) >= 3',
+			sqlite: 'HAVING n >= 3',
+			mysql: 'HAVING n >= 3'
+		},
+		note: {
+			en: 'HAVING runs before SELECT, so in PostgreSQL the alias n does not exist yet; repeat the aggregate. SQLite and MySQL accept the alias. Repeating the aggregate works everywhere.',
+			de: 'HAVING läuft vor SELECT, deshalb gibt es den Alias n in PostgreSQL noch nicht; wiederhole das Aggregat. SQLite und MySQL akzeptieren den Alias. Das Aggregat zu wiederholen funktioniert überall.'
 		}
 	},
 	stringAgg: {

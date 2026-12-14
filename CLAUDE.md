@@ -51,8 +51,8 @@ CI (`.github/workflows/deploy.yml`) runs check, lint, test and build. On `main` 
 ## Architecture
 
 Built so far: the StatLab shell, `sql/` (engines, dataset, dialects, teaching engine), `editor/SqlPanel`, the step
-visuals, missions and the sandbox. **Planned** (see PLAN.md): teaching-engine support for later chapters, DML goals
-for missions.
+visuals, missions and the sandbox. **Planned** (see PLAN.md): teaching-engine support for chapters 8+ (subqueries,
+set operations, window functions), DML goals for missions.
 
 - **`src/lib/sql/`**: UI-free TypeScript (except `dialect.svelte.ts`). Types in `types.ts`.
   - `engines/`: a common `Engine` interface (`exec` → one `StatementResult` per statement, SQL errors returned as
@@ -70,13 +70,21 @@ for missions.
     gives MySQL's result where the PostgreSQL text wouldn't), and the UI says so.
   - `teach/`: the teaching engine, pure TS. `lexer.ts` → `parser.ts` (AST in `ast.ts`, clause `spans` for
     highlighting) → `evaluate.ts` → `run.ts` (`runTeach(sql, { dialect, tables })` → one `Step` per clause in
-    logical order FROM → WHERE → SELECT → DISTINCT → ORDER BY → LIMIT; each step has an annotated `view` table and
-    the `out` table it passes on; rows keep a stable `id`, their position in the source table). Errors are a
-    `TeachError` with `kind` `syntax` / `unsupported` (valid SQL from a later chapter: JOIN, GROUP BY, aggregates,
-    subqueries…; the UI says "can't show this yet") / `runtime` (worded like the engine's error).
+    logical order FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT; each step has an
+    annotated `view` table and the `out` table it passes on; rows keep a stable `id`, their position in the first
+    table; rows a join adds get new ids, a group carries the id of its first row). The rows are a relation of
+    qualified columns (`alias.column`, ambiguity errors per dialect). Join views mark rows kept / `padded` (outer
+    join, NULL-filled) / dropped; group views give each row a `group`; HAVING views have one row per group with a
+    verdict. Errors are a `TeachError` with `kind` `syntax` / `unsupported` (valid SQL from a later chapter:
+    subqueries, UNION, WITH, window functions, DML…; the UI says "can't show this yet") / `runtime` (worded like
+    the engine's error).
     It models the dialects where they differ and values carry types (`Typed` in `evaluate.ts`): PostgreSQL/MySQL
     use declared column types and exact decimals, SQLite the stored value and binary floats (`15.00 / 2` = 7.5 vs 7;
-    `ROUND(26.775, 2)` = 26.78 vs 26.77). Also LIKE case, ILIKE, NULL sort order, MySQL collation and `||`.
+    `ROUND(26.775, 2)` = 26.78 vs 26.77). Also LIKE case, ILIKE, NULL sort order, MySQL collation and `||`, CAST
+    (round vs truncate; MySQL's SIGNED), dates (`Typed.date`: PostgreSQL date ± days, MySQL date → 20240105 in
+    arithmetic, SQLite text → number prefix), functions that exist only in some dialects, GROUP BY rules
+    (PostgreSQL/MySQL reject ungrouped columns unless the primary key is grouped; SQLite takes the MIN/MAX row or
+    the first row) and MySQL's missing FULL JOIN.
     Extending it for a new chapter: AST + parser (remove the keyword from `LATER`), a new step kind in `run.ts`,
     explanation strings in `StepPlayer`, corpus queries in `corpus.ts`.
   - `dataset/`: the bookshop schema and rows as data (`bookshop.ts`), rendered to DDL/INSERT per dialect
@@ -92,7 +100,8 @@ for missions.
     localStorage in the `[lang]` layout and switched by `ui/DialectSwitch` in the header.
 - **Modules**: the StatLab pattern. A module is a folder `src/lib/modules/<chapter>/<slug>/` with `meta.ts`,
   `content.{en,de}.md`, `examples.ts` (`export default { name: 'SELECT …' }`: every query a `StepPlayer` shows; the
-  content imports it), optional module-local components such as `Lesson.svelte` (own state; local `{en,de}`
+  content imports it; an entry can be a per-dialect `SqlSnippet`, and each dialect's text is cross-checked on its
+  own engine), optional module-local components such as `Lesson.svelte` (own state; local `{en,de}`
   strings) and `Art.svelte`. `filtering/where` is the reference module to copy. `registry.ts`
   discovers modules via `import.meta.glob`, so adding a module never touches routes. Shared UI strings go in
   `src/lib/i18n/{en,de}.ts`, which must have the same keys. `registry.test.ts` checks that every module has
@@ -112,9 +121,10 @@ goals, hints, success, start }`, texts `{en,de}` with `code`/**bold** (rendered 
   run), `onran`, `onreset`, `lines`, a `status` snippet (shown above the result); `setQuery()` via `bind:this`.
   `ResultGrid` renders one result set.
 - **viz/**: `StepPlayer` (`<StepPlayer sql={examples.x} start="where" />`: clause highlight, step chips, explanation,
-  back/next/play, live editing; reads `sql` once, so wrap it in `{#key}` if a control changes the query),
-  `TableView` (one `StepTable`; rows keyed by id with `animate:flip`; verdict column, used/new/sort-key columns,
-  dropped and duplicate rows), `SchemaDiagram` (clickable ER diagram, `bind:selected`), `format.ts`. Svelte renders
+  back/next/play, live editing; `sql` may be a `SqlSnippet` and follows the dialect switch until edited; reads it
+  once, so wrap it in `{#key}` if a control changes the query), `TableView` (one `StepTable`; rows keyed by id with
+  `animate:flip`; verdict column, used/new/sort-key columns, dropped, duplicate and padded rows, a group column,
+  per-table column colours for joins), `SchemaDiagram` (clickable ER diagram, `bind:selected`), `format.ts`. Svelte renders
   the SVG and d3 supplies only scales and shapes. Theme colours are CSS tokens from
   `src/app.css`; never use raw hex in components.
 

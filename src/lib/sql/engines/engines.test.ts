@@ -133,6 +133,45 @@ describe('dialect notes hold in the real engines', () => {
 		}
 	});
 
+	it('castInt, roundFloat, textLength, leftChars: as the notes say', async () => {
+		expect(await first('postgres', 'SELECT CAST(14.90 AS INTEGER)')).toEqual([[15]]);
+		expect(await first('sqlite', 'SELECT CAST(14.90 AS INTEGER)')).toEqual([[14]]);
+		expect(await first('postgres', 'SELECT ROUND(22.50 * 1.19, 2)')).toEqual([['26.78']]);
+		expect(await first('sqlite', 'SELECT ROUND(22.50 * 1.19, 2)')).toEqual([[26.77]]);
+		for (const d of ['postgres', 'sqlite'] as const)
+			expect(await first(d, "SELECT LENGTH('Müller')")).toEqual([[6]]);
+		expect(await first('postgres', "SELECT LEFT('Quiet Engines', 5)")).toEqual([['Quiet']]);
+		expect((await engines.sqlite.exec("SELECT LEFT('Quiet Engines', 5)")).ok).toBe(false);
+		expect(await first('sqlite', "SELECT SUBSTR('Quiet Engines', 1, 5)")).toEqual([['Quiet']]);
+	});
+
+	it('dateDiff and addDays: each form gives the days', async () => {
+		expect(
+			await first('postgres', "SELECT DATE '2025-01-01' - joined_on FROM customers WHERE id = 1")
+		).toEqual([[1024]]);
+		expect(
+			await first(
+				'sqlite',
+				"SELECT julianday('2025-01-01') - julianday(joined_on) FROM customers WHERE id = 1"
+			)
+		).toEqual([[1024]]);
+		expect(await first('postgres', 'SELECT ordered_on + 7 FROM orders WHERE id = 1')).toEqual([
+			['2024-01-12']
+		]);
+		expect(await first('sqlite', 'SELECT ordered_on + 7 FROM orders WHERE id = 1')).toEqual([
+			[2031]
+		]);
+	});
+
+	it('bareColumns and aliasInHaving: PostgreSQL refuses, SQLite accepts', async () => {
+		const bare = 'SELECT category_id, title FROM books GROUP BY category_id';
+		const alias = 'SELECT author_id, COUNT(*) AS n FROM books GROUP BY author_id HAVING n >= 3';
+		for (const sql of [bare, alias]) {
+			expect((await engines.postgres.exec(sql)).ok, sql).toBe(false);
+			expect((await engines.sqlite.exec(sql)).ok, sql).toBe(true);
+		}
+	});
+
 	it('integerDivision: 7 / 2 is 3 in both', async () => {
 		for (const d of ['postgres', 'sqlite'] as const) {
 			expect(await first(d, 'SELECT 7 / 2')).toEqual([[3]]);
