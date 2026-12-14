@@ -324,3 +324,43 @@ describe('changing data', () => {
 		await fresh();
 	});
 });
+
+describe('creating tables', () => {
+	const fresh = async () => {
+		for (const d of ['postgres', 'sqlite'] as const) await engines[d].reset(datasetScript(d));
+	};
+	const ok = async (d: 'postgres' | 'sqlite', sql: string) => (await engines[d].exec(sql)).ok;
+
+	it('typeNames: only SQLite accepts any type name', async () => {
+		expect(await ok('postgres', 'CREATE TABLE w (a WIDGET)')).toBe(false);
+		expect(await ok('sqlite', 'CREATE TABLE w (a WIDGET)')).toBe(true);
+		await fresh();
+	});
+
+	it('varcharLength: SQLite ignores the length', async () => {
+		const sql = "CREATE TABLE v (c VARCHAR(3)); INSERT INTO v VALUES ('abcd')";
+		expect(await ok('postgres', sql)).toBe(false);
+		expect(await ok('sqlite', sql)).toBe(true);
+		await fresh();
+	});
+
+	it('inlineReferences: both engines enforce REFERENCES next to a column', async () => {
+		const sql = 'CREATE TABLE x (book_id INTEGER REFERENCES books (id)); INSERT INTO x VALUES (99)';
+		for (const d of ['postgres', 'sqlite'] as const) expect(await ok(d, sql)).toBe(false);
+		await fresh();
+	});
+
+	it('foreignKeyCheck: SQLite checks only with the pragma on', async () => {
+		const sql = 'CREATE TABLE y (book_id INTEGER REFERENCES books (id)); INSERT INTO y VALUES (99)';
+		expect(await ok('sqlite', `PRAGMA foreign_keys = OFF; ${sql}`)).toBe(true);
+		await engines.sqlite.exec('PRAGMA foreign_keys = ON');
+		await fresh();
+	});
+
+	it('alterColumn: PostgreSQL changes a type, SQLite has no such statement', async () => {
+		expect(await ok('postgres', 'ALTER TABLE books ALTER COLUMN stock TYPE BIGINT')).toBe(true);
+		expect(await ok('sqlite', 'ALTER TABLE books ALTER COLUMN stock TYPE BIGINT')).toBe(false);
+		expect(await ok('sqlite', 'ALTER TABLE books ADD COLUMN isbn TEXT UNIQUE')).toBe(false);
+		await fresh();
+	});
+});

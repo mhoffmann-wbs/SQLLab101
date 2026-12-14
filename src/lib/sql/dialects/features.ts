@@ -410,6 +410,66 @@ export const features = {
 			en: 'PostgreSQL and MySQL reject a value that can’t be converted to the column type, and round numbers to the column’s decimals. SQLite stores the value as it is.',
 			de: 'PostgreSQL und MySQL lehnen einen Wert ab, der sich nicht in den Spaltentyp umwandeln lässt, und runden Zahlen auf die Nachkommastellen der Spalte. SQLite speichert den Wert so, wie er ist.'
 		}
+	},
+	typeNames: {
+		title: { en: 'Column types', de: 'Spaltentypen' },
+		syntax: {
+			postgres: 'CREATE TABLE t (a WIDGET)  → error: type "widget" does not exist',
+			sqlite: 'CREATE TABLE t (a WIDGET)  → works; WIDGET only sets an affinity',
+			mysql: 'CREATE TABLE t (a WIDGET)  → syntax error'
+		},
+		note: {
+			en: 'PostgreSQL and MySQL know a fixed list of types. SQLite accepts any type name and uses it only as a hint (its “affinity”); a column can hold values of any type, unless the table is declared STRICT.',
+			de: 'PostgreSQL und MySQL kennen eine feste Liste von Typen. SQLite akzeptiert jeden Typnamen und nutzt ihn nur als Hinweis (seine „Affinität“); eine Spalte kann Werte jedes Typs enthalten, außer die Tabelle ist als STRICT deklariert.'
+		}
+	},
+	varcharLength: {
+		title: { en: 'VARCHAR(n) and too long text', de: 'VARCHAR(n) und zu langer Text' },
+		syntax: {
+			postgres: "INSERT 'abcd' into VARCHAR(3)  → error: value too long",
+			sqlite: "INSERT 'abcd' into VARCHAR(3)  → stores 'abcd'",
+			mysql: "INSERT 'abcd' into VARCHAR(3)  → error: Data too long (strict mode)"
+		},
+		note: {
+			en: 'PostgreSQL and MySQL reject text longer than VARCHAR(n) allows. SQLite ignores the length.',
+			de: 'PostgreSQL und MySQL lehnen Text ab, der länger ist, als VARCHAR(n) erlaubt. SQLite ignoriert die Länge.'
+		}
+	},
+	inlineReferences: {
+		title: { en: 'REFERENCES next to a column', de: 'REFERENCES direkt an der Spalte' },
+		syntax: {
+			postgres: 'book_id INTEGER REFERENCES books (id)',
+			sqlite: 'book_id INTEGER REFERENCES books (id)',
+			mysql: 'book_id INT, FOREIGN KEY (book_id) REFERENCES books (id)'
+		},
+		note: {
+			en: 'PostgreSQL and SQLite enforce a REFERENCES written next to the column. MySQL 8 accepts it but ignores it: write the foreign key as its own line, FOREIGN KEY (column) REFERENCES table (column), which works everywhere.',
+			de: 'PostgreSQL und SQLite setzen ein REFERENCES direkt an der Spalte durch. MySQL 8 akzeptiert es, ignoriert es aber: Schreib den Fremdschlüssel als eigene Zeile, FOREIGN KEY (spalte) REFERENCES tabelle (spalte), das funktioniert überall.'
+		}
+	},
+	foreignKeyCheck: {
+		title: { en: 'Are foreign keys checked?', de: 'Werden Fremdschlüssel geprüft?' },
+		syntax: {
+			postgres: 'always',
+			sqlite: 'PRAGMA foreign_keys = ON;  (per connection; off by default)',
+			mysql: 'always (InnoDB tables)'
+		},
+		note: {
+			en: 'SQLite only checks foreign keys after PRAGMA foreign_keys = ON, for every new connection. This app switches it on.',
+			de: 'SQLite prüft Fremdschlüssel nur nach PRAGMA foreign_keys = ON, bei jeder neuen Verbindung. Diese App schaltet es ein.'
+		}
+	},
+	alterColumn: {
+		title: { en: 'Change a column’s type', de: 'Den Typ einer Spalte ändern' },
+		syntax: {
+			postgres: 'ALTER TABLE books ALTER COLUMN stock TYPE BIGINT',
+			sqlite: '(not possible: create a new table and copy the rows)',
+			mysql: 'ALTER TABLE books MODIFY stock BIGINT NOT NULL'
+		},
+		note: {
+			en: 'SQLite’s ALTER TABLE is limited: it can add, rename and drop columns, but not change a type or add a constraint. It also can’t add a UNIQUE or PRIMARY KEY column, or drop one.',
+			de: 'SQLites ALTER TABLE ist eingeschränkt: Es kann Spalten hinzufügen, umbenennen und entfernen, aber keinen Typ ändern und keinen Constraint hinzufügen. Es kann auch keine UNIQUE- oder PRIMARY-KEY-Spalte hinzufügen oder entfernen.'
+		}
 	}
 } satisfies Record<string, DialectFeature>;
 
