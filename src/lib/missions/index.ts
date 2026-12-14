@@ -2,6 +2,7 @@
 import { chapters } from '#lib/modules/chapters.ts';
 import aggregation from './aggregation.ts';
 import changingData from './changing-data.ts';
+import creatingTables from './creating-tables.ts';
 import filtering from './filtering.ts';
 import functions from './functions.ts';
 import joins from './joins.ts';
@@ -26,7 +27,8 @@ const all = [
 	...subqueries,
 	...setOperations,
 	...windowFunctions,
-	...changingData
+	...changingData,
+	...creatingTables
 ];
 
 export const missions: Mission[] = chapters.flatMap((c) => all.filter((m) => m.chapter === c.id));

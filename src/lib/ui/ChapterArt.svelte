@@ -68,6 +68,24 @@
 				rx="2"
 			/>
 		{/each}
+	{:else if chapter === 'creating-tables'}
+		<!-- a new, empty table: its header is defined, its rows are still blank; a column is added -->
+		<TableArt
+			x={36}
+			cols={3}
+			rows={4}
+			cellW={40}
+			nulls={[0, 1, 2, 3].flatMap((r) => [0, 1, 2].map((c): [number, number] => [r, c]))}
+		/>
+		<rect class="guide" x="164" y="8" width="48" height="90" rx="4" />
+		<TableArt
+			x={168}
+			cols={1}
+			rows={4}
+			cellW={40}
+			tone="c3"
+			nulls={[0, 1, 2, 3].map((r): [number, number] => [r, 0])}
+		/>
 	{:else}
 		<TableArt />
 	{/if}

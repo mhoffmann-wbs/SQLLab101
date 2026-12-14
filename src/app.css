@@ -140,6 +140,12 @@ code {
 	font-size: 0.9em;
 }
 
+pre {
+	/* A long code line scrolls inside its block instead of widening the page. */
+	max-width: 100%;
+	overflow-x: auto;
+}
+
 button {
 	font: inherit;
 }

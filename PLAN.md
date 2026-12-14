@@ -228,7 +228,7 @@ Learned in Phases 1–2 (use in the content):
       precision, defaults, PostgreSQL's identity sequence. `applyScript()`; `<StepPlayer setup={…}>`;
       examples.ts may export `setup` (crosscheck runs it first). Later: CREATE TABLE … AS, ADD CONSTRAINT,
       ALTER COLUMN TYPE, ON UPDATE, timestamps.
-- [ ] Chapter 12: creating tables modules + missions
+- [x] Chapter 12: creating tables modules + missions
 - [ ] Chapter 13: modelling & normalisation + missions
 - [ ] Chapter 14: indexes & EXPLAIN + missions
 - [ ] Chapter 15: transactions + missions
@@ -249,3 +249,7 @@ _(Ideas for second/third examples inside existing modules go here.)_
 - `changing-data/update`: SET with CASE (`price = CASE WHEN stock = 0 THEN price * 0.8 ELSE price END`); UPDATE … FROM / correlated
   UPDATE (`SET price = (SELECT …)`) once MySQL/PostgreSQL syntax differences have a feature entry.
 - `changing-data/delete`: deleting duplicates (keep the lowest id); NOT EXISTS version as its own step-through.
+- `creating-tables/create-table`: a table with NUMERIC(p, s) and BOOLEAN columns as a step-through; DROP TABLE as its own step-through; CREATE TABLE … AS SELECT.
+- `creating-tables/constraints`: a refused INSERT shown in the step view (an error step per rule); a CHECK across two columns; UNIQUE with NULLs per dialect.
+- `creating-tables/foreign-keys`: ON DELETE SET NULL as its own step-through (shows the struck-through old reference); a two-level cascade (authors → books → reviews); a composite foreign key.
+- `creating-tables/alter-table`: DROP COLUMN as its own step-through; adding a column and filling it with UPDATE in one script; the copy-the-table workaround for SQLite.
