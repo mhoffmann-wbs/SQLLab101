@@ -228,7 +228,10 @@ Learned in Phases 1–2 (use in the content):
       precision, defaults, PostgreSQL's identity sequence. `applyScript()`; `<StepPlayer setup={…}>`;
       examples.ts may export `setup` (crosscheck runs it first). Later: CREATE TABLE … AS, ADD CONSTRAINT,
       ALTER COLUMN TYPE, ON UPDATE, timestamps.
-- [x] Chapter 12: creating tables modules + missions
+- [x] Chapter 12, 4 modules: creating-tables/{create-table, constraints, foreign-keys, alter-table}; missions
+      `creating-tables-reader-reviews`, `creating-tables-wishlists` (state goals that check a table's design
+      through per-dialect catalog queries: PostgreSQL `pg_constraint` / `information_schema`, SQLite pragmas).
+      Chapter tile art. Code blocks in content scroll instead of widening the page.
 - [ ] Chapter 13: modelling & normalisation + missions
 - [ ] Chapter 14: indexes & EXPLAIN + missions
 - [ ] Chapter 15: transactions + missions
@@ -253,3 +256,6 @@ _(Ideas for second/third examples inside existing modules go here.)_
 - `creating-tables/constraints`: a refused INSERT shown in the step view (an error step per rule); a CHECK across two columns; UNIQUE with NULLs per dialect.
 - `creating-tables/foreign-keys`: ON DELETE SET NULL as its own step-through (shows the struck-through old reference); a two-level cascade (authors → books → reviews); a composite foreign key.
 - `creating-tables/alter-table`: DROP COLUMN as its own step-through; adding a column and filling it with UPDATE in one script; the copy-the-table workaround for SQLite.
+- `modelling/relationships`: a one-to-many diagram with the `categories` → `books` key; a many-to-many with a payload on the junction table (book_tags with `added_on`); a self-referencing many-to-many (friends); a one-to-one step-through with `book_details`.
+- `modelling/redundancy`: the delete anomaly as its own step-through (DELETE FROM sales_flat WHERE order_id = 2); the fix as a step-through of `INSERT … SELECT DISTINCT`; spotting redundancy in `order_items.unit_price` vs `books.price` (a deliberate copy, and why).
+- `modelling/normal-forms`: BCNF with a composite-key example; a repeating column group (`author1, author2`) turned into rows; denormalising on purpose for reporting (a summary table kept in step); the `cities` split done in place with ALTER TABLE.
