@@ -6,6 +6,7 @@ import type {
 	CastType,
 	Cte,
 	Expr,
+	FrameBound,
 	Join,
 	JoinType,
 	OrderItem,
@@ -15,13 +16,13 @@ import type {
 	SetOpLink,
 	SetOpName,
 	Span,
-	TableRef
+	TableRef,
+	WindowSpec
 } from './ast.ts';
 import { TeachError, tokenize, type Token } from './lexer.ts';
 
 /** Clauses that are valid SQL but come in later chapters. */
 const LATER: Record<string, string> = {
-	OVER: 'window functions',
 	RECURSIVE: 'recursive queries',
 	LATERAL: 'LATERAL',
 	INSERT: 'INSERT',
@@ -82,6 +83,8 @@ const RESERVED = new Set([
 	'EXISTS',
 	'ANY',
 	'SOME',
+	'OVER',
+	'PARTITION',
 	...Object.keys(LATER)
 ]);
 
@@ -280,13 +283,69 @@ export function parse(sql: string): Query {
 		return postfix();
 	}
 	function postfix(): Expr {
+		const start = peek().start;
 		let e = primary();
-		if (isWord('OVER')) later(peek());
+		if (isWord('OVER')) {
+			if (e.kind !== 'call' && e.kind !== 'agg') fail('OVER goes after a function, such as RANK()');
+			next();
+			if (!isOp('(')) unsupported("The visualiser can't show named windows; write OVER (…)");
+			next();
+			const over = windowSpec();
+			expectOp(')');
+			e = { kind: 'window', fn: e, over, span: { start, end: lastEnd() } };
+		}
 		while (isOp('::')) {
 			next();
 			e = { kind: 'cast', expr: e, type: castType(), colon: true };
 		}
 		return e;
+	}
+	function windowSpec(): WindowSpec {
+		const partitionBy: Expr[] = [];
+		if (isWord('PARTITION')) {
+			next();
+			expectWord('BY');
+			do {
+				if (partitionBy.length) next();
+				partitionBy.push(expr());
+			} while (isOp(','));
+		}
+		const orderItems = isWord('ORDER') ? orderBy().items : [];
+		let frame: WindowSpec['frame'];
+		if (isWord('ROWS') || isWord('RANGE')) {
+			const unit = next().value as 'ROWS' | 'RANGE';
+			const bound = (): FrameBound => {
+				if (isWord('UNBOUNDED')) {
+					next();
+					if (isWord('PRECEDING')) return (next(), { kind: 'unboundedPreceding' });
+					if (isWord('FOLLOWING')) return (next(), { kind: 'unboundedFollowing' });
+					fail('Expected PRECEDING or FOLLOWING');
+				}
+				if (isWord('CURRENT')) {
+					next();
+					expectWord('ROW');
+					return { kind: 'currentRow' };
+				}
+				const n = wholeNumber('A frame bound');
+				if (unit === 'RANGE') {
+					unsupported("The visualiser can't show RANGE with an offset; use ROWS");
+				}
+				if (isWord('PRECEDING')) return (next(), { kind: 'preceding', n });
+				if (isWord('FOLLOWING')) return (next(), { kind: 'following', n });
+				return fail('Expected PRECEDING or FOLLOWING');
+			};
+			if (isWord('BETWEEN')) {
+				next();
+				const start = bound();
+				expectWord('AND');
+				frame = { unit, start, end: bound() };
+			} else {
+				frame = { unit, start: bound(), end: { kind: 'currentRow' } };
+			}
+		} else if (isWord('GROUPS')) {
+			unsupported("The visualiser can't show GROUPS frames; use ROWS");
+		}
+		return { partitionBy, orderBy: orderItems, frame };
 	}
 	function castType(): CastType {
 		const t = peek();

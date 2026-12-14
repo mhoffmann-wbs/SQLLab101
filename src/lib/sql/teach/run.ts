@@ -15,7 +15,9 @@ import {
 	children,
 	sameExpr,
 	subqueriesIn,
+	windowsIn,
 	type CastType,
+	type FrameBound,
 	type Expr,
 	type OrderItem,
 	type Query,
@@ -37,7 +39,8 @@ import {
 	type EvalContext,
 	type Lookup,
 	type QueryValues,
-	type Typed
+	type Typed,
+	type WindowExpr
 } from './evaluate.ts';
 import { TeachError } from './lexer.ts';
 import { parse } from './parser.ts';
@@ -96,7 +99,8 @@ export type StepKind =
 	| 'orderBy'
 	| 'limit'
 	| 'subquery'
-	| 'setop';
+	| 'setop'
+	| 'window';
 
 /** Which part of the query a nested step belongs to. */
 export interface StepScope {
@@ -133,6 +137,8 @@ export interface Step {
 	correlated?: boolean;
 	/** LIMIT: rows skipped by OFFSET. */
 	offset?: number;
+	/** 'window': how the (first) window function sees the rows. */
+	window?: { partitions: number; ordered: boolean; running: boolean; frame: boolean };
 }
 
 export interface TeachRun {
@@ -267,6 +273,8 @@ function pgName(e: Expr): string | undefined {
 			return 'current_date';
 		case 'exists':
 			return 'exists';
+		case 'window':
+			return pgName(e.fn);
 		case 'subquery': {
 			const item = e.query.selects[0].items[0];
 			if (item?.kind !== 'expr') return undefined;
@@ -295,6 +303,39 @@ function groupKey(values: Cell[], dialect: Dialect): string {
 
 function fail(message: string, kind: TeachError['kind'] = 'runtime', position?: number): never {
 	throw new TeachError(message, kind, position);
+}
+
+/** An aggregate over values (NULLs already removed, DISTINCT already applied). */
+function aggregateValues(name: AggExpr['name'], vals: Typed[], dialect: Dialect): Typed {
+	const nums = () => vals.map((t) => (typeof t.v === 'number' ? t.v : Number(t.v)));
+	switch (name) {
+		case 'COUNT':
+			return T(vals.length, true);
+		case 'SUM': {
+			if (vals.length === 0) return T(null);
+			const s = nums().reduce((a, b) => a + b, 0);
+			const scale = Math.max(...vals.map((t) => t.scale ?? 0)) || undefined;
+			return T(
+				dialect === 'sqlite' ? s : clean(s),
+				vals.every((t) => t.int),
+				scale
+			);
+		}
+		case 'AVG': {
+			if (vals.length === 0) return T(null);
+			const avg = nums().reduce((a, b) => a + b, 0) / vals.length;
+			return T(dialect === 'sqlite' ? avg : clean(avg));
+		}
+		case 'MIN':
+		case 'MAX': {
+			let best: Typed | null = null;
+			for (const t of vals) {
+				const c = best ? compareValues(t.v, best.v, dialect) : 0;
+				if (!best || (name === 'MIN' ? c < 0 : c > 0)) best = t;
+			}
+			return best ?? T(null);
+		}
+	}
 }
 
 /** A query result shown as a table of its own: without the marks of the step that built it. */
@@ -1153,35 +1194,7 @@ function runSelect(stmt: SelectStmt, env: Env, scope: Scope): { steps: Step[]; r
 					return true;
 				});
 			}
-			const nums = () => vals.map((t) => (typeof t.v === 'number' ? t.v : Number(t.v)));
-			switch (e.name) {
-				case 'COUNT':
-					return T(vals.length, true);
-				case 'SUM': {
-					if (vals.length === 0) return T(null);
-					const s = nums().reduce((a, b) => a + b, 0);
-					const scale = Math.max(...vals.map((t) => t.scale ?? 0)) || undefined;
-					return T(
-						dialect === 'sqlite' ? s : clean(s),
-						vals.every((t) => t.int),
-						scale
-					);
-				}
-				case 'AVG': {
-					if (vals.length === 0) return T(null);
-					const avg = nums().reduce((a, b) => a + b, 0) / vals.length;
-					return T(dialect === 'sqlite' ? avg : clean(avg));
-				}
-				case 'MIN':
-				case 'MAX': {
-					let best: Typed | null = null;
-					for (const t of vals) {
-						const c = best ? compareValues(t.v, best.v, dialect) : 0;
-						if (!best || (e.name === 'MIN' ? c < 0 : c > 0)) best = t;
-					}
-					return best ?? T(null);
-				}
-			}
+			return aggregateValues(e.name, vals, dialect);
 		};
 	}
 	const groupCtx = (g: Group, used?: Set<number>): EvalContext => ({
@@ -1242,6 +1255,252 @@ function runSelect(stmt: SelectStmt, env: Env, scope: Scope): { steps: Step[]; r
 			out: { columns: columnsWith(), rows: groupedRows() },
 			groups: results.length,
 			correlated
+		});
+	}
+
+	// --- WINDOW FUNCTIONS (after HAVING, before SELECT) ---
+	// The rows they see: the rows after WHERE, or one per group after GROUP BY / HAVING.
+	const windowExprs: WindowExpr[] = [
+		...stmt.items.flatMap((i) => (i.kind === 'expr' ? windowsIn(i.expr) : [])),
+		...stmt.orderBy.flatMap((o) => windowsIn(o.expr))
+	];
+	const windowResults = new Map<WindowExpr, Typed[]>();
+	const unitCtx = (i: number, used?: Set<number>): EvalContext =>
+		grouped ? groupCtx(groups[i], used) : rowCtx(rows[i].source, used, 'SELECT');
+	/** Adds the window values of row (or group) i to a context. */
+	const withWindow = (ctx: EvalContext, i: number): EvalContext =>
+		windowExprs.length
+			? {
+					...ctx,
+					window: (e) => {
+						const r = windowResults.get(e);
+						if (!r) return fail('window function calls cannot be nested');
+						return r[i];
+					}
+				}
+			: ctx;
+
+	/** One window function over n rows: its value per row, and the order the rows are processed in. */
+	function computeWindow(
+		w: WindowExpr,
+		n: number,
+		ctxOf: (i: number) => EvalContext
+	): { values: Typed[]; order: number[]; partitionOf: number[]; partitions: number } {
+		const { fn, over } = w;
+		if (fn.kind === 'agg' && fn.distinct) {
+			fail(
+				dialect === 'postgres'
+					? 'DISTINCT is not implemented for window functions'
+					: dialect === 'sqlite'
+						? 'DISTINCT is not supported for window functions'
+						: "This version of MySQL doesn't yet support '<window function>(DISTINCT ..)'"
+			);
+		}
+		const values: Typed[] = Array(n).fill(T(null));
+		// Partitions, in the order of their keys.
+		const byKey = new Map<string, { keys: Cell[]; members: number[] }>();
+		for (let i = 0; i < n; i++) {
+			const keys = over.partitionBy.map((e) => out(evaluate(e, ctxOf(i)), dialect));
+			const k = groupKey(keys, dialect);
+			let p = byKey.get(k);
+			if (!p) byKey.set(k, (p = { keys, members: [] }));
+			p.members.push(i);
+		}
+		const parts = [...byKey.values()];
+		parts.sort((a, b) => {
+			for (let k = 0; k < a.keys.length; k++) {
+				const x = a.keys[k];
+				const y = b.keys[k];
+				if (x === null || y === null) {
+					if (x !== y) return x === null ? 1 : -1;
+					continue;
+				}
+				const c = compareValues(x, y, dialect);
+				if (c) return c;
+			}
+			return 0;
+		});
+		const order: number[] = [];
+		const partitionOf: number[] = Array(n).fill(0);
+		parts.forEach((part, pi) => {
+			const sorted = sortRows(
+				part.members.map((i) => ({ id: i, out: [] })),
+				over.orderBy.map((o) => (r: OutRow) => out(evaluate(o.expr, ctxOf(r.id)), dialect)),
+				over.orderBy,
+				dialect
+			);
+			const idx = sorted.map((x) => x.r.id);
+			const keys = sorted.map((x) => x.keys);
+			const len = idx.length;
+			const same = (a: number, b: number) =>
+				keys[a].every((v, k) => {
+					const x = keys[b][k];
+					return v === null || x === null ? v === x : compareValues(v, x, dialect) === 0;
+				});
+			// Peers: rows with equal ORDER BY keys (without ORDER BY, all rows are peers).
+			const firstPeer: number[] = [];
+			const lastPeer: number[] = [];
+			for (let p = 0; p < len; p++) firstPeer[p] = p > 0 && same(p, p - 1) ? firstPeer[p - 1] : p;
+			for (let p = len - 1; p >= 0; p--)
+				lastPeer[p] = p < len - 1 && same(p, p + 1) ? lastPeer[p + 1] : p;
+			const bound = (b: FrameBound, p: number, isStart: boolean): number => {
+				switch (b.kind) {
+					case 'unboundedPreceding':
+						return 0;
+					case 'unboundedFollowing':
+						return len - 1;
+					case 'preceding':
+						return p - b.n!;
+					case 'following':
+						return p + b.n!;
+					case 'currentRow':
+						if (over.frame?.unit === 'RANGE') return isStart ? firstPeer[p] : lastPeer[p];
+						return p;
+				}
+			};
+			// Default frame: with ORDER BY from the partition's start to the current row and its peers;
+			// without ORDER BY the whole partition.
+			const frame = (p: number): [number, number] => {
+				if (!over.frame) return over.orderBy.length ? [0, lastPeer[p]] : [0, len - 1];
+				return [
+					Math.max(0, bound(over.frame.start, p, true)),
+					Math.min(len - 1, bound(over.frame.end, p, false))
+				];
+			};
+			let dense = 0;
+			for (let p = 0; p < len; p++) {
+				const i = idx[p];
+				partitionOf[i] = pi;
+				order.push(i);
+				if (firstPeer[p] === p) dense++;
+				values[i] = windowValue(fn, { p, len, idx, frame, firstPeer: firstPeer[p], dense }, ctxOf);
+			}
+		});
+		return { values, order, partitionOf, partitions: parts.length };
+	}
+
+	/** The value of a window function at position p of its sorted partition. */
+	function windowValue(
+		fn: WindowExpr['fn'],
+		at: {
+			p: number;
+			len: number;
+			idx: number[];
+			frame: (p: number) => [number, number];
+			firstPeer: number;
+			dense: number;
+		},
+		ctxOf: (i: number) => EvalContext
+	): Typed {
+		const { p, len, idx, frame } = at;
+		const ctx = ctxOf(idx[p]);
+		if (fn.kind === 'agg') {
+			const [a, b] = frame(p);
+			const inFrame = a <= b ? idx.slice(a, b + 1) : [];
+			if (!fn.arg) return T(inFrame.length, true);
+			const vals = inFrame.map((i) => evalTyped(fn.arg!, ctxOf(i))).filter((t) => t.v !== null);
+			return aggregateValues(fn.name, vals, dialect);
+		}
+		const args = fn.args;
+		const arity = (min: number, max = min) => {
+			if (args.length < min || args.length > max) {
+				fail(`${fn.name}() takes ${min === max ? min : `${min} to ${max}`} arguments`);
+			}
+		};
+		switch (fn.name) {
+			case 'ROW_NUMBER':
+				arity(0);
+				return T(p + 1, true);
+			case 'RANK':
+				arity(0);
+				return T(at.firstPeer + 1, true);
+			case 'DENSE_RANK':
+				arity(0);
+				return T(at.dense, true);
+			case 'NTILE': {
+				arity(1);
+				const k = Number(evaluate(args[0], ctx));
+				if (!Number.isInteger(k) || k <= 0) fail('argument of ntile must be greater than zero');
+				const size = Math.floor(len / k);
+				const big = len % k; // the first `big` buckets get one row more
+				const cut = big * (size + 1);
+				return T(
+					p < cut ? Math.floor(p / (size + 1)) + 1 : big + Math.floor((p - cut) / size) + 1,
+					true
+				);
+			}
+			case 'LAG':
+			case 'LEAD': {
+				arity(1, 3);
+				const k = args.length > 1 ? Number(evaluate(args[1], ctx)) : 1;
+				const target = fn.name === 'LAG' ? p - k : p + k;
+				if (target < 0 || target >= len) return args.length > 2 ? evalTyped(args[2], ctx) : T(null);
+				return evalTyped(args[0], ctxOf(idx[target]));
+			}
+			case 'FIRST_VALUE':
+			case 'LAST_VALUE': {
+				arity(1);
+				const [a, b] = frame(p);
+				if (a > b) return T(null);
+				return evalTyped(args[0], ctxOf(idx[fn.name === 'FIRST_VALUE' ? a : b]));
+			}
+		}
+		return fail(`The visualiser doesn't know the window function ${fn.name}() yet`, 'unsupported');
+	}
+
+	if (windowExprs.length) {
+		const used = new Set<number>();
+		const n = grouped ? groups.length : rows.length;
+		let first: ReturnType<typeof computeWindow> | undefined;
+		for (const w of windowExprs) {
+			const r = computeWindow(w, n, (i) => unitCtx(i, used));
+			windowResults.set(w, r.values);
+			first ??= r;
+		}
+		// Named after the SELECT alias if the item is just the window function, else its shortened text.
+		const labels = windowExprs.map((w) => {
+			const item = stmt.items.find((i) => i.kind === 'expr' && i.expr === w);
+			if (item?.kind === 'expr' && item.alias) return item.alias;
+			const text = textOf(w.span).replace(/\s+/g, ' ');
+			return text.length > 24 ? `${text.slice(0, 22).trimEnd()} …` : text;
+		});
+		const baseCols: StepColumn[] = grouped
+			? groupExprs.map((g, k) => ({
+					name: g.kind === 'column' ? g.name : textOf(stmt.groupSpans[k]),
+					kind: kindOf(groups.map((x) => x.keys[k]))
+				}))
+			: columnsWith(used);
+		const cellsOf = (i: number): Cell[] => (grouped ? groups[i].keys : rows[i].source);
+		const unitId = (i: number) => (grouped ? groups[i].id : rows[i].id);
+		const w0 = windowExprs[0];
+		const partitioned = w0.over.partitionBy.length > 0;
+		// The window values first, next to the partition: the relation can be wide.
+		const view: StepTable = {
+			columns: [
+				...windowExprs.map((w, k) => ({
+					name: labels[k],
+					kind: kindOf(windowResults.get(w)!.map((t) => out(t.v, dialect))),
+					computed: true
+				})),
+				...baseCols
+			],
+			rows: first!.order.map((i) => ({
+				id: unitId(i),
+				cells: [...windowExprs.map((w) => out(windowResults.get(w)![i].v, dialect)), ...cellsOf(i)],
+				group: partitioned ? first!.partitionOf[i] : undefined
+			}))
+		};
+		push({
+			kind: 'window',
+			span: w0.span,
+			view,
+			out: view,
+			window: {
+				partitions: first!.partitions,
+				ordered: w0.over.orderBy.length > 0,
+				running: w0.fn.kind === 'agg' && w0.over.orderBy.length > 0 && !w0.over.frame,
+				frame: !!w0.over.frame
+			}
 		});
 	}
 
@@ -1314,12 +1573,14 @@ function runSelect(stmt: SelectStmt, env: Env, scope: Scope): { steps: Step[]; r
 	};
 	const [, selectCorrelated] = watchCorrelated(() => {
 		if (grouped) {
-			outRows = groups.map((g) => produce(groupCtx(g, used), g.id, () => groupCtx(g)));
+			outRows = groups.map((g, i) =>
+				produce(withWindow(groupCtx(g, used), i), g.id, () => withWindow(groupCtx(g), i))
+			);
 			selectView = { columns: columnsWith(used), rows: groupedRows() };
 		} else {
-			outRows = rows.map((r) =>
-				produce(rowCtx(r.source, used, 'SELECT'), r.id, () =>
-					rowCtx(r.source, undefined, 'ORDER BY')
+			outRows = rows.map((r, i) =>
+				produce(withWindow(rowCtx(r.source, used, 'SELECT'), i), r.id, () =>
+					withWindow(rowCtx(r.source, undefined, 'ORDER BY'), i)
 				)
 			);
 			// Evaluate once on an empty table too, so unknown columns are reported even without rows.

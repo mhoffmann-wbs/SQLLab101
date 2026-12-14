@@ -40,7 +40,7 @@ describe('parser', () => {
 
 	it('reports clauses from later chapters as unsupported, not as errors', () => {
 		for (const sql of [
-			'SELECT title, RANK() OVER (ORDER BY price) FROM books',
+			'SELECT title, RANK() OVER w FROM books WINDOW w AS (ORDER BY price)',
 			'WITH RECURSIVE n AS (SELECT 1) SELECT * FROM n',
 			'SELECT title FROM books WHERE price > ALL (SELECT price FROM books)',
 			'SELECT * FROM books b JOIN authors a USING (id)',
@@ -375,5 +375,56 @@ describe('set operations', () => {
 				run('SELECT name FROM authors UNION SELECT name FROM categories ORDER BY LENGTH(name)')
 			).kind
 		).toBe('runtime');
+	});
+});
+
+describe('window functions', () => {
+	it('run after WHERE and before SELECT, and keep every row', () => {
+		const r = run(
+			'SELECT title, RANK() OVER (PARTITION BY category_id ORDER BY price DESC) AS r FROM books WHERE stock > 0'
+		);
+		expect(r.steps.map((s) => s.kind)).toEqual(['from', 'where', 'window', 'select']);
+		const w = r.steps[2];
+		expect(w.view.rows).toHaveLength(r.steps[1].out.rows.length);
+		expect(w.window?.partitions).toBe(4);
+		expect(w.view.rows.every((x) => x.group !== undefined)).toBe(true);
+	});
+
+	it('RANK leaves gaps after ties, DENSE_RANK does not, ROW_NUMBER counts on', () => {
+		const rows = cells(
+			"SELECT RANK() OVER (ORDER BY status), DENSE_RANK() OVER (ORDER BY status), ROW_NUMBER() OVER (ORDER BY status, id) FROM orders WHERE status IN ('cancelled', 'pending')"
+		);
+		expect(rows.map((x) => x[0]).sort()).toEqual([1, 1, 3, 3, 3]);
+		expect(rows.map((x) => x[1]).sort()).toEqual([1, 1, 2, 2, 2]);
+		expect(rows.map((x) => x[2]).sort()).toEqual([1, 2, 3, 4, 5]);
+	});
+
+	it('NULL ranks first in PostgreSQL (DESC), last in SQLite', () => {
+		const sql = 'SELECT id, RANK() OVER (ORDER BY price DESC) FROM books WHERE id = 16 OR id = 11';
+		expect(cells(sql)).toEqual([
+			[11, 2],
+			[16, 1]
+		]);
+		expect(cells(sql, 'sqlite')).toEqual([
+			[11, 1],
+			[16, 2]
+		]);
+	});
+
+	it('the default frame with ORDER BY includes tied rows; ROWS counts rows', () => {
+		const peers = cells(
+			'SELECT order_id, SUM(quantity) OVER (ORDER BY order_id) FROM order_items WHERE order_id <= 2'
+		);
+		expect(peers.map((x) => x[1])).toEqual([3, 3, 4]);
+		const rows = cells(
+			'SELECT order_id, SUM(quantity) OVER (ORDER BY order_id, book_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM order_items WHERE order_id <= 2'
+		);
+		expect(rows.map((x) => x[1])).toEqual([1, 3, 4]);
+	});
+
+	it('are not allowed in WHERE', () => {
+		const sql = 'SELECT title FROM books WHERE ROW_NUMBER() OVER (ORDER BY id) <= 3';
+		expect(teachError(() => run(sql)).message).toMatch(/not allowed in WHERE/);
+		expect(teachError(() => run(sql, 'sqlite')).message).toMatch(/misuse of window function/);
 	});
 });

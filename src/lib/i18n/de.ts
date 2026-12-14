@@ -158,6 +158,18 @@ export default {
 	'table.source': 'Abfrage',
 	'table.subquery': 'Unterabfrage',
 	'table.lookup': 'nur verglichen',
+	'step.window': 'OVER',
+	'step.explainWindow':
+		'Jetzt laufen die Fensterfunktionen: nach WHERE, GROUP BY und HAVING, vor SELECT. Anders als bei GROUP BY bleibt jede Zeile erhalten; die neue Spalte enthält den Wert für jede Zeile.',
+	'step.explainWindowPartitions':
+		'PARTITION BY teilt die Zeilen in {p} Partitionen (Spalte Partition). Die Funktion beginnt in jeder von vorn.',
+	'step.explainWindowOrder':
+		'ORDER BY in OVER sortiert die Zeilen innerhalb jeder Partition, und die Tabelle zeigt sie in dieser Reihenfolge. Die Reihenfolge des Endergebnisses bestimmt trotzdem das ORDER BY der Abfrage selbst.',
+	'step.explainWindowRunning':
+		'Mit ORDER BY und ohne Rahmen umfasst ein Aggregat die Zeilen vom Anfang der Partition bis zur aktuellen Zeile, dazu die Zeilen mit gleichem Wert: eine laufende Summe.',
+	'step.explainWindowFrame':
+		'Der Rahmen (ROWS BETWEEN …) legt fest, welche Zeilen rund um die aktuelle die Funktion sieht.',
+	'table.partition': 'Partition',
 	'table.group': 'Gruppe',
 	'table.padded': 'mit NULL aufgefüllt',
 	'table.from': 'aus {table}',

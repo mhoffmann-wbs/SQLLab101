@@ -155,6 +155,18 @@ export default {
 	'table.source': 'Query',
 	'table.subquery': 'subquery',
 	'table.lookup': 'only compared',
+	'step.window': 'OVER',
+	'step.explainWindow':
+		'The window functions run now: after WHERE, GROUP BY and HAVING, before SELECT. Unlike GROUP BY, every row stays; the new column holds the value for each row.',
+	'step.explainWindowPartitions':
+		'PARTITION BY splits the rows into {p} partitions (the Partition column). The function starts over in each one.',
+	'step.explainWindowOrder':
+		'ORDER BY inside OVER sorts the rows within each partition, and the table shows them in that order. The order of the final result is still up to the query’s own ORDER BY.',
+	'step.explainWindowRunning':
+		'With ORDER BY and no frame, an aggregate covers the rows from the start of the partition up to the current row, plus the rows tied with it: a running total.',
+	'step.explainWindowFrame':
+		'The frame (ROWS BETWEEN …) decides which rows around the current one the function sees.',
+	'table.partition': 'Partition',
 	'table.group': 'Group',
 	'table.padded': 'filled with NULL',
 	'table.from': 'from {table}',

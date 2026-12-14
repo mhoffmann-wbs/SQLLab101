@@ -127,6 +127,7 @@
 		orderBy: 'step.orderBy',
 		limit: 'step.limit',
 		subquery: 'step.subResult',
+		window: 'step.window',
 		setop: 'step.result',
 		result: 'step.result'
 	};
@@ -266,6 +267,16 @@
 					}
 				}
 				return [];
+			}
+			case 'window': {
+				const w = step.window!;
+				const lines = [t(lang, 'step.explainWindow')];
+				if (w.partitions > 1)
+					lines.push(t(lang, 'step.explainWindowPartitions', { p: w.partitions }));
+				if (w.ordered) lines.push(t(lang, 'step.explainWindowOrder'));
+				if (w.running) lines.push(t(lang, 'step.explainWindowRunning'));
+				if (w.frame) lines.push(t(lang, 'step.explainWindowFrame'));
+				return lines;
 			}
 			case 'setop': {
 				const op = step.setop!;
@@ -472,6 +483,7 @@
 				? `${scopeLabel(stage.step.scope)}: ${label(stage)}`
 				: label(stage)}
 			verdicts={stage.kind === 'where' || stage.kind === 'having'}
+			groupLabel={stage.kind === 'window' ? t(lang, 'table.partition') : undefined}
 			{duration}
 		/>
 

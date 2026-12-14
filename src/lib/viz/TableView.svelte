@@ -23,8 +23,17 @@
 		duration?: number;
 		/** Maximum height before the table scrolls (CSS length). */
 		maxHeight?: string;
+		/** Header of the group column (default "Group"; window functions: "Partition"). */
+		groupLabel?: string;
 	}
-	let { table, caption, verdicts = false, duration = 400, maxHeight = '26rem' }: Props = $props();
+	let {
+		table,
+		caption,
+		verdicts = false,
+		duration = 400,
+		maxHeight = '26rem',
+		groupLabel
+	}: Props = $props();
 	const lang = $derived(currentLang());
 	const grouped = $derived(table.rows.some((r) => r.group !== undefined));
 	const sourced = $derived(table.rows.some((r) => r.source !== undefined));
@@ -45,7 +54,9 @@
 		<thead>
 			<tr>
 				{#if verdicts}<th scope="col" class="verdict-col">{t(lang, 'table.verdict')}</th>{/if}
-				{#if grouped}<th scope="col" class="group-col">{t(lang, 'table.group')}</th>{/if}
+				{#if grouped}<th scope="col" class="group-col">
+						{groupLabel ?? t(lang, 'table.group')}
+					</th>{/if}
 				{#if sourced}<th scope="col" class="group-col">{t(lang, 'table.source')}</th>{/if}
 				{#each table.columns as c, i (i)}
 					<th

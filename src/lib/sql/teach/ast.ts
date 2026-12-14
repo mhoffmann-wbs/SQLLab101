@@ -43,7 +43,27 @@ export type Expr =
 	/** EXISTS (SELECT …); NOT EXISTS is a NOT around it. */
 	| { kind: 'exists'; query: Query; span: Span }
 	/** x [NOT] IN (SELECT …) */
-	| { kind: 'inQuery'; expr: Expr; query: Query; not: boolean; span: Span };
+	| { kind: 'inQuery'; expr: Expr; query: Query; not: boolean; span: Span }
+	/**
+	 * A window function: ROW_NUMBER() OVER (…), SUM(x) OVER (…). `fn` is a 'call' (ranking, LAG, …) or
+	 * an 'agg'. `span` covers the function and its OVER clause.
+	 */
+	| { kind: 'window'; fn: WindowFn; over: WindowSpec; span: Span };
+
+export type WindowFn = Extract<Expr, { kind: 'call' | 'agg' }>;
+
+export interface FrameBound {
+	kind: 'unboundedPreceding' | 'preceding' | 'currentRow' | 'following' | 'unboundedFollowing';
+	/** n PRECEDING / n FOLLOWING */
+	n?: number;
+}
+
+export interface WindowSpec {
+	partitionBy: Expr[];
+	orderBy: OrderItem[];
+	/** ROWS / RANGE BETWEEN … AND …; missing = the default frame. */
+	frame?: { unit: 'ROWS' | 'RANGE'; start: FrameBound; end: FrameBound };
+}
 
 /** The expression kinds that run a subquery. */
 export type SubqueryExpr = Extract<Expr, { kind: 'subquery' | 'exists' | 'inQuery' }>;
@@ -166,6 +186,13 @@ export function children(e: Expr): Expr[] {
 			return e.arg ? [e.arg] : [];
 		case 'inQuery':
 			return [e.expr];
+		case 'window':
+			// The function's arguments, not the function: in SUM(COUNT(*)) OVER (), COUNT(*) is an aggregate.
+			return [
+				...(e.fn.kind === 'agg' ? (e.fn.arg ? [e.fn.arg] : []) : e.fn.args),
+				...e.over.partitionBy,
+				...e.over.orderBy.map((o) => o.expr)
+			];
 		default:
 			return [];
 	}
@@ -184,6 +211,13 @@ export function aggregatesIn(e: Expr | undefined): Extract<Expr, { kind: 'agg' }
 	if (!e) return [];
 	if (e.kind === 'agg') return [e];
 	return children(e).flatMap(aggregatesIn);
+}
+
+/** Every window function in an expression (not looking inside subqueries). */
+export function windowsIn(e: Expr | undefined): Extract<Expr, { kind: 'window' }>[] {
+	if (!e) return [];
+	if (e.kind === 'window') return [e];
+	return children(e).flatMap(windowsIn);
 }
 
 /** Structural equality, ignoring source positions. */

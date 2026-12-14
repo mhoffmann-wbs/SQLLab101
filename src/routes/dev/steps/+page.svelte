@@ -53,6 +53,16 @@
 		sql="SELECT country FROM customers EXCEPT SELECT country FROM authors"
 		start="setop"
 	/>
+	<h2>Window: RANK per category</h2>
+	<StepPlayer
+		sql="SELECT title, category_id, price, RANK() OVER (PARTITION BY category_id ORDER BY price DESC) AS r FROM books"
+		start="window"
+	/>
+	<h2>Window: running total</h2>
+	<StepPlayer
+		sql="SELECT id, ordered_on, COUNT(*) OVER (ORDER BY ordered_on) AS so_far FROM orders"
+		start="window"
+	/>
 	<h2>Per-dialect snippet</h2>
 	<StepPlayer
 		sql={{

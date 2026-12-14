@@ -192,7 +192,11 @@ Learned in Phases 1–2 (use in the content):
       missions `subqueries-price-review`, `subqueries-regulars`. Chapter tile art for chapters 8–10.
 - [x] Chapter 9, 3 modules: set-operations/{union, intersect-except, combining-results}; missions
       `set-operations-reading-night`, `set-operations-seasons`
-- [ ] Teaching engine for chapter 10: window functions (window step between HAVING and SELECT)
+- [x] Teaching engine for chapter 10: window functions in SELECT and ORDER BY (ROW_NUMBER, RANK, DENSE_RANK,
+      NTILE, LAG/LEAD, FIRST_VALUE/LAST_VALUE, aggregates; PARTITION BY, ORDER BY, ROWS/RANGE frames with
+      UNBOUNDED/CURRENT ROW/n PRECEDING|FOLLOWING; also over grouped rows). A 'window' step between HAVING and
+      SELECT shows the rows in partition order (Partition column) with the window values first. Error in
+      WHERE as in the engines. Later: GROUPS frames, RANGE with offsets, named windows, PERCENT_RANK/CUME_DIST.
 - [ ] Chapter 10, 4 modules: window-functions/{over-partition, ranking, running-totals, lag-lead}; 2 missions
 
 ### Phase 6 – Chapters 11–15 (DML, DDL, modelling, indexes/EXPLAIN, transactions) + their missions

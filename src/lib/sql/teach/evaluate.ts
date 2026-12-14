@@ -51,7 +51,11 @@ export interface EvalContext {
 	clause?: string;
 	/** Runs a subquery (with the current row as its outer row). */
 	query?: (e: SubqueryExpr) => QueryValues;
+	/** A window function's value for the current row; missing where window functions aren't allowed. */
+	window?: (e: WindowExpr) => Typed;
 }
+
+export type WindowExpr = Extract<Expr, { kind: 'window' }>;
 
 type Truth = boolean | null;
 
@@ -293,6 +297,18 @@ export function evalTyped(e: Expr, ctx: EvalContext): Typed {
 					: "The visualiser can't show INTERVAL here",
 				ctx.dialect === 'mysql' ? 'runtime' : 'unsupported'
 			);
+		case 'window': {
+			if (ctx.window) return ctx.window(e);
+			const fn = e.fn.name;
+			throw new TeachError(
+				ctx.dialect === 'postgres'
+					? `window functions are not allowed in ${ctx.clause ?? 'WHERE'}`
+					: ctx.dialect === 'sqlite'
+						? `misuse of window function ${fn.toLowerCase()}()`
+						: `You cannot use the window function '${fn.toLowerCase()}' in this context.'`,
+				'runtime'
+			);
+		}
 		case 'agg':
 			if (ctx.aggregate) return ctx.aggregate(e);
 			throw new TeachError(

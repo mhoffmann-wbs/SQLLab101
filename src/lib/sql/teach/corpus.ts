@@ -171,5 +171,25 @@ export const corpus: SqlSnippet[] = [
 	'SELECT country FROM authors UNION SELECT country FROM customers INTERSECT SELECT country FROM authors',
 	// INTERSECT binds tighter in PostgreSQL; SQLite goes left to right (7 rows vs 1)
 	"SELECT country FROM authors UNION SELECT country FROM customers INTERSECT SELECT 'UK'",
-	"SELECT country FROM customers EXCEPT SELECT country FROM authors UNION SELECT 'Brazil'"
+	"SELECT country FROM customers EXCEPT SELECT country FROM authors UNION SELECT 'Brazil'",
+	// Chapter 10: window functions
+	'SELECT title, price, ROW_NUMBER() OVER (ORDER BY price DESC, id) AS n FROM books WHERE price IS NOT NULL',
+	'SELECT title, price, RANK() OVER (ORDER BY price DESC) AS r, DENSE_RANK() OVER (ORDER BY price DESC) AS d FROM books',
+	'SELECT title, category_id, price, RANK() OVER (PARTITION BY category_id ORDER BY price DESC) AS r FROM books',
+	'SELECT title, category_id, price, AVG(price) OVER (PARTITION BY category_id) AS avg_cat FROM books',
+	'SELECT title, price, price - AVG(price) OVER () AS diff FROM books',
+	'SELECT id, ordered_on, COUNT(*) OVER (ORDER BY ordered_on) AS so_far FROM orders',
+	'SELECT order_id, book_id, quantity, SUM(quantity) OVER (ORDER BY order_id) AS running FROM order_items',
+	'SELECT order_id, book_id, quantity, SUM(quantity) OVER (ORDER BY order_id, book_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running FROM order_items',
+	'SELECT id, salary, AVG(salary) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS smooth FROM employees',
+	'SELECT id, customer_id, ordered_on, LAG(ordered_on) OVER (PARTITION BY customer_id ORDER BY ordered_on) AS previous FROM orders',
+	'SELECT id, ordered_on, LEAD(id, 2, 0) OVER (ORDER BY id) AS later FROM orders',
+	'SELECT name, salary, NTILE(3) OVER (ORDER BY salary DESC) AS band FROM employees',
+	'SELECT title, category_id, FIRST_VALUE(title) OVER (PARTITION BY category_id ORDER BY price DESC, id) AS top FROM books',
+	'SELECT title, LAST_VALUE(title) OVER (ORDER BY id) AS last_so_far FROM books',
+	'SELECT title, LAST_VALUE(title) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS last_title FROM books',
+	'SELECT category_id, COUNT(*) AS n, RANK() OVER (ORDER BY COUNT(*) DESC) AS r FROM books GROUP BY category_id',
+	'SELECT customer_id, COUNT(*) AS n, SUM(COUNT(*)) OVER () AS total FROM orders GROUP BY customer_id',
+	'SELECT title, price, ROW_NUMBER() OVER (PARTITION BY category_id ORDER BY price, id) AS n FROM books ORDER BY category_id, n',
+	'WITH ranked AS (SELECT title, category_id, price, RANK() OVER (PARTITION BY category_id ORDER BY price DESC) AS r FROM books) SELECT title, category_id, price FROM ranked WHERE r = 1'
 ];
