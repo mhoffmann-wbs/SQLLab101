@@ -24,6 +24,7 @@ export class TeachError extends Error {
 }
 
 const OPS = [
+	'::',
 	'<>',
 	'!=',
 	'<=',

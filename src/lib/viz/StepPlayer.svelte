@@ -1,6 +1,7 @@
 <!--
-	Steps through a query in SQL's logical order (FROM → WHERE → SELECT → DISTINCT → ORDER BY → LIMIT →
-	result) with the teaching engine. Highlights the active clause in the query, shows the table of each
+	Steps through a query in SQL's logical order (FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT →
+	DISTINCT → ORDER BY → LIMIT → result) with the teaching engine. `sql` can be a per-dialect snippet; the
+	query follows the dialect switch until you edit it. Highlights the active clause in the query, shows the table of each
 	step and explains it. The query can be edited; the steps update as you type.
 -->
 <script lang="ts">
@@ -8,13 +9,14 @@
 	import { currentLang, t, type MessageKey } from '#lib/i18n/index.ts';
 	import { bookshop, type TableDef } from '#lib/sql/dataset/index.ts';
 	import { dialect } from '#lib/sql/dialect.svelte.ts';
+	import { textFor, type SqlSnippet } from '#lib/sql/dialects/snippet.ts';
 	import { runTeach, TeachError, type Step, type TeachRun } from '#lib/sql/teach/index.ts';
 	import { dialectNames } from '#lib/sql/types.ts';
 	import type { SqlEditor } from '#lib/editor/codemirror.ts';
 	import TableView from './TableView.svelte';
 
 	interface Props {
-		sql: string;
+		sql: SqlSnippet;
 		editable?: boolean;
 		tables?: TableDef[];
 		/** Step to open first (default: the first step). */
@@ -23,8 +25,19 @@
 	let { sql, editable = true, tables = bookshop, start }: Props = $props();
 
 	const lang = $derived(currentLang());
-	let query = $state(untrack(() => sql));
+	const original = $derived(textFor(sql, dialect.current));
+	let query = $state(untrack(() => original));
+	let edited = $state(false);
 	let editing = $state(false);
+	// Follow the dialect switch until you edit the query.
+	$effect(() => {
+		const o = original;
+		untrack(() => {
+			if (edited || query === o) return;
+			query = o;
+			editor?.setText(o);
+		});
+	});
 	let duration = $state(400);
 	let playing = $state(false);
 
@@ -72,11 +85,21 @@
 		from: 'step.from',
 		where: 'step.where',
 		select: 'step.select',
+		join: 'step.join',
+		groupBy: 'step.groupBy',
+		having: 'step.having',
 		distinct: 'step.distinct',
 		orderBy: 'step.orderBy',
 		limit: 'step.limit',
 		result: 'step.result'
 	};
+
+	/** A join step is labelled with its kind: JOIN, LEFT JOIN, … */
+	function label(s: Stage): string {
+		const j = s.step?.join;
+		if (j) return j.type === 'inner' ? 'JOIN' : `${j.type.toUpperCase()} JOIN`;
+		return t(lang, labels[s.kind]);
+	}
 
 	function explain(s: Stage, r: TeachRun): string[] {
 		const step = s.step;
@@ -109,7 +132,35 @@
 					);
 				return lines;
 			}
+			case 'join': {
+				const j = step.join!;
+				const k = step.out.rows.length;
+				if (j.type === 'cross') {
+					const n = r.steps[r.steps.indexOf(step) - 1].out.rows.length;
+					return [t(lang, 'step.explainCross', { table: j.table, n, m: n ? k / n : 0, k })];
+				}
+				const lines = [t(lang, 'step.explainJoin', { table: j.table, k })];
+				const d = step.view.rows.filter((x) => x.state === 'dropped').length;
+				const p = step.view.rows.filter((x) => x.state === 'padded').length;
+				if (p) lines.push(t(lang, 'step.explainJoinPadded', { p }));
+				if (d) lines.push(t(lang, 'step.explainJoinDropped', { d }));
+				return lines;
+			}
+			case 'groupBy': {
+				const g = step.groups ?? 0;
+				return [g === 1 ? t(lang, 'step.explainGroupOne') : t(lang, 'step.explainGroup', { g })];
+			}
+			case 'having': {
+				const n = step.groups ?? 0;
+				const kept = step.view.rows.filter((x) => x.state === 'kept').length;
+				return [t(lang, 'step.explainHaving', { t: kept, n })];
+			}
 			case 'select':
+				if (step.groups !== undefined) {
+					return [
+						t(lang, r.stmt.groupBy.length ? 'step.explainSelectGroups' : 'step.explainSelectAll')
+					];
+				}
 				return [
 					t(lang, 'step.explainSelect'),
 					...(r.stmt.items.some((i) => i.kind === 'star')
@@ -188,6 +239,7 @@
 			onRun: () => {},
 			onChange: (text) => {
 				clearTimeout(debounce);
+				edited = text !== untrack(() => original);
 				debounce = setTimeout(() => (query = text), 250);
 			}
 		});
@@ -201,8 +253,9 @@
 		editing = false;
 	}
 	function resetQuery() {
-		query = sql;
-		editor?.setText(sql);
+		query = original;
+		edited = false;
+		editor?.setText(original);
 	}
 
 	onMount(() => {
@@ -231,7 +284,7 @@
 				{:else}
 					<button onclick={startEditing}>✎ {t(lang, 'step.edit')}</button>
 				{/if}
-				{#if query !== sql}
+				{#if edited}
 					<button onclick={resetQuery}>{t(lang, 'step.reset')}</button>
 				{/if}
 			</div>
@@ -258,7 +311,7 @@
 	{#if run && stage}
 		<div class="stages" role="group" aria-label={t(lang, 'step.steps')}>
 			<ol>
-				{#each stages as s, i (s.kind)}
+				{#each stages as s, i (i)}
 					<li>
 						<button
 							class:active={i === index}
@@ -269,7 +322,7 @@
 								index = i;
 							}}
 						>
-							{t(lang, labels[s.kind])}
+							{label(s)}
 						</button>
 					</li>
 				{/each}
@@ -282,8 +335,8 @@
 
 		<TableView
 			table={stage.step?.view ?? run.result}
-			caption={t(lang, labels[stage.kind])}
-			verdicts={stage.kind === 'where'}
+			caption={label(stage)}
+			verdicts={stage.kind === 'where' || stage.kind === 'having'}
 			{duration}
 		/>
 

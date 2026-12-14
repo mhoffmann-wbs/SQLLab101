@@ -1,7 +1,9 @@
 <!--
 	One table of a query step (see sql/teach): rows keyed by their stable id, so filtering and sorting
-	animate. Row states: kept / dropped (faded, struck through) / duplicate (faded, points to the first row).
-	Column marks: used (read by SELECT), computed (new), extra (only a sort key).
+	animate. Row states: kept / dropped (faded, struck through) / duplicate (faded, points to the first row) /
+	padded (an outer join kept it and filled NULLs). Rows with a `group` get a leading group column.
+	Column marks: used (read by the clause), computed (new), extra (only a sort key), table (joins: a coloured
+	top border per source table).
 -->
 <script lang="ts">
 	import { flip } from 'svelte/animate';
@@ -22,6 +24,15 @@
 	}
 	let { table, caption, verdicts = false, duration = 400, maxHeight = '26rem' }: Props = $props();
 	const lang = $derived(currentLang());
+	const grouped = $derived(table.rows.some((r) => r.group !== undefined));
+	// Joins: one colour per source table, in the order the tables appear.
+	const tables = $derived([
+		...new Set(table.columns.map((c) => c.table).filter((x) => x !== undefined))
+	]);
+	const tableColour = (name: string | undefined) =>
+		name === undefined ? undefined : `var(--series-${(tables.indexOf(name) % 8) + 1})`;
+	const groupColour = (g: number | undefined) =>
+		g === undefined ? undefined : `var(--series-${(g % 8) + 1})`;
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable region must be focusable) -->
@@ -31,6 +42,7 @@
 		<thead>
 			<tr>
 				{#if verdicts}<th scope="col" class="verdict-col">{t(lang, 'table.verdict')}</th>{/if}
+				{#if grouped}<th scope="col" class="group-col">{t(lang, 'table.group')}</th>{/if}
 				{#each table.columns as c, i (i)}
 					<th
 						scope="col"
@@ -38,7 +50,14 @@
 						class:used={c.used}
 						class:computed={c.computed}
 						class:extra={c.extra}
+						class:from-table={c.table !== undefined}
+						style:--tc={tableColour(c.table)}
 					>
+						{#if c.table !== undefined}<small class="qualifier">
+								<span class="visually-hidden">
+									{t(lang, 'table.from', { table: c.table })}:
+								</span><span aria-hidden="true">{c.table}.</span>
+							</small>{/if}
 						{c.name}
 						{#if c.extra}<small>{t(lang, 'table.sortKey')}</small>
 						{:else if c.computed}<small>{t(lang, 'table.new')}</small>
@@ -54,6 +73,11 @@
 					animate:flip={{ duration }}
 					in:fade={{ duration: duration / 2 }}
 				>
+					{#if grouped}
+						<td class="group-col" style:--gc={groupColour(row.group)}>
+							{#if row.group !== undefined}<span class="group-badge">{row.group + 1}</span>{/if}
+						</td>
+					{/if}
 					{#if verdicts}
 						<td class="verdict-col">
 							<span class="verdict v-{String(row.verdict)}">
@@ -76,12 +100,14 @@
 					{#if row.state === 'duplicate' && row.duplicateOf !== undefined}
 						{@const n = table.rows.findIndex((r) => r.id === row.duplicateOf) + 1}
 						<td class="tag">{t(lang, 'table.duplicateOf', { n })}</td>
+					{:else if row.state === 'padded'}
+						<td class="tag">{t(lang, 'table.padded')}</td>
 					{:else if row.state === 'dropped'}
 						<td class="tag"><span class="visually-hidden">{t(lang, 'table.dropped')}</span></td>
 					{/if}
 				</tr>
 			{:else}
-				<tr><td class="empty" colspan={table.columns.length + 1}>{t(lang, 'table.empty')}</td></tr>
+				<tr><td class="empty" colspan={table.columns.length + 2}>{t(lang, 'table.empty')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -197,6 +223,38 @@
 		color: var(--series-2-ink);
 		border-style: dashed;
 		border-color: color-mix(in srgb, var(--series-2) 60%, transparent);
+	}
+	tr.padded td {
+		background-image: linear-gradient(
+			color-mix(in srgb, var(--series-2) 8%, transparent),
+			color-mix(in srgb, var(--series-2) 8%, transparent)
+		);
+	}
+	th.from-table {
+		border-top: 3px solid var(--tc);
+	}
+	th small.qualifier {
+		font: 0.72rem var(--mono);
+		color: var(--ink-2);
+	}
+	.group-col {
+		position: sticky;
+		left: 0;
+		background: var(--surface);
+		box-shadow: inset 4px 0 0 var(--gc, transparent);
+		text-align: center;
+	}
+	th.group-col {
+		z-index: 2;
+		background: var(--surface-2);
+	}
+	.group-badge {
+		display: inline-block;
+		min-width: 1.6rem;
+		font: 700 0.75rem var(--mono);
+		color: var(--ink);
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--gc) 22%, transparent);
 	}
 	.empty {
 		color: var(--muted);

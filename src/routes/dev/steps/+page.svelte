@@ -19,6 +19,24 @@
 	/>
 	<h2>Sort key not selected, NULL order</h2>
 	<StepPlayer sql="SELECT title FROM books ORDER BY price DESC, id" start="orderBy" />
+	<h2>LEFT JOIN</h2>
+	<StepPlayer
+		sql="SELECT a.name, b.title FROM authors a LEFT JOIN books b ON b.author_id = a.id"
+		start="join"
+	/>
+	<h2>GROUP BY + HAVING</h2>
+	<StepPlayer
+		sql="SELECT category_id, COUNT(*) AS n FROM books GROUP BY category_id HAVING COUNT(*) >= 3 ORDER BY n DESC"
+		start="groupBy"
+	/>
+	<h2>Per-dialect snippet</h2>
+	<StepPlayer
+		sql={{
+			sql: 'SELECT id, EXTRACT(MONTH FROM ordered_on) AS m FROM orders',
+			sqlite: "SELECT id, strftime('%m', ordered_on) AS m FROM orders"
+		}}
+		start="result"
+	/>
 	<h2>Unsupported</h2>
-	<StepPlayer sql="SELECT COUNT(*) FROM books" />
+	<StepPlayer sql="SELECT title FROM books UNION SELECT name FROM authors" />
 </main>

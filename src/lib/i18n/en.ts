@@ -94,6 +94,29 @@ export default {
 		'The visualiser can’t show this query yet. You can still run it in a SQL panel.',
 	'step.runtimeError': '{engine} would report an error',
 	'step.mysqlRules': 'Using MySQL’s rules (simulated)',
+	'step.join': 'JOIN',
+	'step.groupBy': 'GROUP BY',
+	'step.having': 'HAVING',
+	'step.explainJoin':
+		'JOIN puts each row next to every row of {table} for which the ON condition is TRUE: {k} rows.',
+	'step.explainCross':
+		'CROSS JOIN pairs every row with every row of {table}: {n} × {m} = {k} rows.',
+	'step.explainJoinDropped': 'Rows without a partner: {d}. This join drops them (struck through).',
+	'step.explainJoinPadded':
+		'Rows without a partner: {p}. This outer join keeps them and fills the missing side with NULL.',
+	'step.explainGroup':
+		'GROUP BY puts rows with the same values into one group: {g} groups. The Group column shows where each row belongs.',
+	'step.explainGroupOne':
+		'GROUP BY puts rows with the same values into one group. Here all rows land in 1 group.',
+	'step.explainHaving':
+		"HAVING checks its condition once per group, with that group's aggregate values. {t} of {n} groups stay.",
+	'step.explainSelectGroups':
+		'SELECT now builds one row per group: a grouped column has the same value in the whole group, and an aggregate such as COUNT(*) sums up its rows.',
+	'step.explainSelectAll':
+		'Without GROUP BY, the aggregates sum up all rows into a single result row.',
+	'table.group': 'Group',
+	'table.padded': 'filled with NULL',
+	'table.from': 'from {table}',
 	'table.verdict': 'Condition',
 	'table.sortKey': 'sort key',
 	'table.new': 'new',

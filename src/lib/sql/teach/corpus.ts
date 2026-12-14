@@ -1,7 +1,9 @@
 // Queries the teaching engine must answer exactly like PostgreSQL and SQLite (see crosscheck.test.ts).
 // An ORDER BY must sort completely (add a tie-breaker such as id), because engines may order ties
-// differently.
-export const corpus: string[] = [
+// differently. Where the dialects need different SQL, an entry is a snippet with per-dialect text.
+import type { SqlSnippet } from '../dialects/snippet.ts';
+
+export const corpus: SqlSnippet[] = [
 	'SELECT * FROM books',
 	'SELECT title, price FROM books',
 	'SELECT b.title FROM books AS b',
@@ -61,5 +63,78 @@ export const corpus: string[] = [
 	'SELECT name FROM employees WHERE manager_id = 2 OR manager_id IS NULL',
 	"SELECT name FROM employees WHERE salary > 3000 AND (role = 'Bookseller' OR role = 'Owner')",
 	'SELECT name, salary * 12 AS yearly FROM employees ORDER BY yearly DESC',
-	'SELECT * FROM books WHERE price > 100'
+	'SELECT * FROM books WHERE price > 100',
+
+	// Chapter 5: functions & expressions
+	"SELECT title, CASE WHEN price < 12 THEN 'cheap' WHEN price < 20 THEN 'normal' ELSE 'expensive' END AS band FROM books",
+	"SELECT status, CASE status WHEN 'shipped' THEN 1 ELSE 0 END FROM orders",
+	"SELECT name, CASE WHEN city IS NULL THEN 'unknown' ELSE city END FROM customers",
+	'SELECT title, CAST(price AS INTEGER) FROM books',
+	'SELECT CAST(stock AS NUMERIC(10, 2)) / 4 FROM books',
+	'SELECT CAST(price AS TEXT), CAST(stock AS TEXT) FROM books',
+	"SELECT title || ' (' || CAST(price AS TEXT) || ')' FROM books",
+	{
+		sql: 'SELECT price::int, stock::numeric / 4 FROM books',
+		sqlite: 'SELECT CAST(price AS INTEGER), CAST(stock AS NUMERIC) / 4 FROM books'
+	},
+	'SELECT UPPER(SUBSTR(name, 1, 3)), LENGTH(TRIM(name)) FROM authors',
+	"SELECT REPLACE(title, 'The ', '') FROM books",
+	'SELECT SUBSTRING(email, 1, 4), SUBSTR(name, 3) FROM customers',
+	'SELECT CEIL(price), FLOOR(price), ROUND(price, 1) FROM books',
+	'SELECT MOD(stock, 4), NULLIF(stock, 0) FROM books',
+	'SELECT name, salary / 1000 AS k, salary / 1000.0 AS exact FROM employees',
+	{
+		sql: 'SELECT id, EXTRACT(YEAR FROM ordered_on), EXTRACT(MONTH FROM ordered_on) FROM orders',
+		sqlite:
+			"SELECT id, CAST(strftime('%Y', ordered_on) AS INTEGER), CAST(strftime('%m', ordered_on) AS INTEGER) FROM orders"
+	},
+	{
+		sql: 'SELECT id, ordered_on + 7 FROM orders',
+		sqlite: "SELECT id, date(ordered_on, '+7 days') FROM orders"
+	},
+	{
+		sql: "SELECT id, DATE '2024-12-31' - ordered_on FROM orders",
+		sqlite:
+			"SELECT id, CAST(julianday('2024-12-31') - julianday(ordered_on) AS INTEGER) FROM orders"
+	},
+	{
+		sql: 'SELECT id FROM orders WHERE EXTRACT(MONTH FROM ordered_on) = 3',
+		sqlite: "SELECT id FROM orders WHERE strftime('%m', ordered_on) = '03'"
+	},
+	"SELECT name FROM customers WHERE joined_on < '2023-01-01'",
+	// Chapter 6: aggregation
+	'SELECT COUNT(*) FROM books',
+	'SELECT COUNT(*), COUNT(price), COUNT(category_id) FROM books',
+	'SELECT SUM(stock), AVG(price), MIN(price), MAX(price) FROM books',
+	'SELECT COUNT(DISTINCT country), COUNT(country) FROM customers',
+	'SELECT category_id, COUNT(*) FROM books GROUP BY category_id',
+	'SELECT category_id, COUNT(*) AS n, AVG(price) FROM books GROUP BY category_id ORDER BY n DESC, category_id',
+	'SELECT author_id, SUM(stock) FROM books WHERE stock > 0 GROUP BY author_id HAVING SUM(stock) > 10',
+	'SELECT country, COUNT(*) FROM customers GROUP BY country HAVING COUNT(*) >= 2 ORDER BY COUNT(*) DESC, country',
+	'SELECT status, COUNT(*) FROM orders GROUP BY status',
+	'SELECT role, MAX(salary) - MIN(salary) FROM employees GROUP BY role',
+	'SELECT COUNT(*), MAX(price) FROM books WHERE price > 100',
+	'SELECT category_id, ROUND(AVG(price), 2) FROM books GROUP BY category_id',
+	'SELECT customer_id, COUNT(*) FROM orders GROUP BY 1',
+	'SELECT SUM(quantity * unit_price) FROM order_items',
+	{
+		sql: 'SELECT EXTRACT(MONTH FROM ordered_on) AS m, COUNT(*) FROM orders GROUP BY m',
+		sqlite: "SELECT strftime('%m', ordered_on) AS m, COUNT(*) FROM orders GROUP BY m"
+	},
+	// Chapter 7: joins
+	'SELECT b.title, a.name FROM books b JOIN authors a ON a.id = b.author_id',
+	'SELECT b.title, c.name FROM books b LEFT JOIN categories c ON c.id = b.category_id',
+	'SELECT a.name, b.title FROM authors a LEFT JOIN books b ON b.author_id = a.id',
+	'SELECT c.name, b.title FROM books b RIGHT JOIN categories c ON c.id = b.category_id',
+	'SELECT c.name, b.title FROM books b FULL JOIN categories c ON c.id = b.category_id',
+	'SELECT e.name, m.name AS manager FROM employees e LEFT JOIN employees m ON m.id = e.manager_id',
+	'SELECT a.name, c.name FROM authors a CROSS JOIN categories c',
+	'SELECT c.name, a.name FROM categories c, authors a WHERE a.id = c.id',
+	'SELECT * FROM books b JOIN authors a ON a.id = b.author_id',
+	'SELECT a.* FROM authors a LEFT JOIN books b ON b.author_id = a.id WHERE b.id IS NULL',
+	'SELECT c.name, COUNT(o.id) FROM customers c LEFT JOIN orders o ON o.customer_id = c.id GROUP BY c.id, c.name',
+	'SELECT c.name, COUNT(*) FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.name HAVING COUNT(*) >= 3',
+	'SELECT o.id, b.title, oi.quantity FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN books b ON b.id = oi.book_id WHERE o.id = 13',
+	'SELECT b.title, b.price, oi.unit_price FROM books b JOIN order_items oi ON oi.book_id = b.id AND oi.unit_price <> b.price',
+	'SELECT c.name, SUM(oi.quantity * oi.unit_price) AS total FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id GROUP BY c.id, c.name ORDER BY total DESC, c.name'
 ];

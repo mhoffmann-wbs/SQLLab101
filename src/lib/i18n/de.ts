@@ -96,6 +96,30 @@ export default {
 		'Diese Abfrage kann die Visualisierung noch nicht zeigen. In einem SQL-Panel kannst du sie trotzdem ausführen.',
 	'step.runtimeError': '{engine} würde einen Fehler melden',
 	'step.mysqlRules': 'Mit den Regeln von MySQL (simuliert)',
+	'step.join': 'JOIN',
+	'step.groupBy': 'GROUP BY',
+	'step.having': 'HAVING',
+	'step.explainJoin':
+		'JOIN stellt jede Zeile neben jede Zeile von {table}, für die die ON-Bedingung TRUE ist: {k} Zeilen.',
+	'step.explainCross':
+		'CROSS JOIN kombiniert jede Zeile mit jeder Zeile von {table}: {n} × {m} = {k} Zeilen.',
+	'step.explainJoinDropped':
+		'Zeilen ohne Partner: {d}. Dieser Join verwirft sie (durchgestrichen).',
+	'step.explainJoinPadded':
+		'Zeilen ohne Partner: {p}. Dieser Outer Join behält sie und füllt die fehlende Seite mit NULL.',
+	'step.explainGroup':
+		'GROUP BY steckt Zeilen mit gleichen Werten in eine Gruppe: {g} Gruppen. Die Spalte Gruppe zeigt, wohin jede Zeile gehört.',
+	'step.explainGroupOne':
+		'GROUP BY steckt Zeilen mit gleichen Werten in eine Gruppe. Hier landen alle Zeilen in 1 Gruppe.',
+	'step.explainHaving':
+		'HAVING prüft seine Bedingung einmal pro Gruppe, mit den Aggregatwerten dieser Gruppe. {t} von {n} Gruppen bleiben.',
+	'step.explainSelectGroups':
+		'SELECT baut jetzt eine Zeile pro Gruppe: Eine gruppierte Spalte hat in der ganzen Gruppe denselben Wert, und ein Aggregat wie COUNT(*) fasst ihre Zeilen zusammen.',
+	'step.explainSelectAll':
+		'Ohne GROUP BY fassen die Aggregate alle Zeilen zu einer einzigen Ergebniszeile zusammen.',
+	'table.group': 'Gruppe',
+	'table.padded': 'mit NULL aufgefüllt',
+	'table.from': 'aus {table}',
 	'table.verdict': 'Bedingung',
 	'table.sortKey': 'Sortierschlüssel',
 	'table.new': 'neu',

@@ -4,15 +4,20 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compareResults, isOrdered } from '../compare.ts';
 import { bookshop, datasetScript } from '../dataset/index.ts';
 import { createNodeEngine } from '../engines/node.ts';
+import { textFor, type SqlSnippet } from '../dialects/snippet.ts';
 import type { Engine, Runnable } from '../types.ts';
 import { corpus } from './corpus.ts';
 import { asStatementResult, runTeach } from './run.ts';
 
-// Each module's examples.ts: `export default { name: 'SELECT …', … }`, imported by its content.
-const moduleExamples = import.meta.glob<Record<string, string>>('../../modules/*/*/examples.ts', {
-	eager: true,
-	import: 'default'
-});
+// Each module's examples.ts: `export default { name: 'SELECT …', … }`, imported by its content. An
+// example can be a per-dialect snippet; each dialect's text is checked on that dialect's engine.
+const moduleExamples = import.meta.glob<Record<string, SqlSnippet>>(
+	'../../modules/*/*/examples.ts',
+	{
+		eager: true,
+		import: 'default'
+	}
+);
 const queries = [
 	...corpus.map((sql) => ({ sql, from: 'corpus' })),
 	...Object.entries(moduleExamples).flatMap(([path, list]) =>
@@ -35,16 +40,19 @@ afterAll(async () => {
 });
 
 describe.each(['postgres', 'sqlite'] as const)('teaching engine vs %s', (dialect) => {
-	it.each(queries)('$sql ($from)', async ({ sql }) => {
-		const real = await engines[dialect].exec(sql);
-		if (!real.ok) throw new Error(`${dialect} rejected the query: ${real.error}`);
-		const teach = asStatementResult(runTeach(sql, { dialect, tables: bookshop }));
-		const mismatch = compareResults(teach, real.results[0], {
-			ordered: isOrdered(sql) || /\blimit\b/i.test(sql)
-		});
-		expect(
-			mismatch,
-			`${mismatch}: teach ${JSON.stringify(teach.rows.slice(0, 5))} vs ${dialect} ${JSON.stringify(real.results[0].rows.slice(0, 5))}`
-		).toBeNull();
-	});
+	it.each(queries.map((q) => ({ ...q, sql: textFor(q.sql, dialect) })))(
+		'$sql ($from)',
+		async ({ sql }) => {
+			const real = await engines[dialect].exec(sql);
+			if (!real.ok) throw new Error(`${dialect} rejected the query: ${real.error}`);
+			const teach = asStatementResult(runTeach(sql, { dialect, tables: bookshop }));
+			const mismatch = compareResults(teach, real.results[0], {
+				ordered: isOrdered(sql) || /\blimit\b/i.test(sql)
+			});
+			expect(
+				mismatch,
+				`${mismatch}: teach ${JSON.stringify(teach.rows.slice(0, 5))} vs ${dialect} ${JSON.stringify(real.results[0].rows.slice(0, 5))}`
+			).toBeNull();
+		}
+	);
 });
