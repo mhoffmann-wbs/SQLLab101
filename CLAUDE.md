@@ -50,16 +50,16 @@ CI (`.github/workflows/deploy.yml`) runs check, lint, test and build. On `main` 
 
 ## Architecture
 
-Built so far: the StatLab shell, `sql/` (engines, dataset, dialects, teaching engine), `editor/SqlPanel`, the step
-visuals, missions and the sandbox. **Planned** (see PLAN.md): teaching-engine support for chapters 8+ (subqueries,
-set operations, window functions), DML goals for missions.
+Built so far: the StatLab shell, `sql/` (engines, dataset, dialects, teaching engine incl. subqueries, set
+operations, window functions and INSERT/UPDATE/DELETE), `editor/SqlPanel`, the step visuals, missions (with state
+goals for DML) and the sandbox. **Planned** (see PLAN.md): chapters 12–15 (DDL, modelling, indexes, transactions).
 
 - **`src/lib/sql/`**: UI-free TypeScript (except `dialect.svelte.ts`). Types in `types.ts`.
   - `engines/`: a common `Engine` interface (`exec` → one `StatementResult` per statement, SQL errors returned as
     `ok: false`, never thrown) over PGlite (`pglite.ts`) and sql.js (`sqlite.ts`). In the browser they live in one
     Web Worker (`engine.worker.ts`, created on the first `runSql`/`resetDatabase` call in `client.ts`). There is one
-    engine per dialect **and named database** (`DbName`: `lessons` for module panels, `mission`, `sandbox`), so
-    changes never leak between them; each is created lazily (≈ 20 MB and 0.5 s per extra PGlite), loads the dataset
+    engine per dialect **and named database** (`DbName`: `lessons` for module panels, `mission`, `sandbox`,
+    `scratch` for runs with `{ fresh: true }`: reset + run as one queued job), so changes never leak between them; each is created lazily (≈ 20 MB and 0.5 s per extra PGlite), loads the dataset
     on start, and its requests are queued. Tests use `node.ts` (`createNodeEngine`).
     Normalisation: PostgreSQL dates stay ISO strings (custom parsers), bigint → number, NUMERIC stays a string;
     SQLite column kinds are inferred from values. `vite.config.ts` excludes PGlite from dep optimisation.
@@ -68,8 +68,11 @@ set operations, window functions), DML goals for missions.
     `SqlSnippet`: a string, or `{ sql, postgres?, sqlite?, mysql?, mysqlEquivalent?, features? }`. MySQL has no
     engine: it shows the `mysql` text and runs the PostgreSQL text (or `mysqlEquivalent`, a PostgreSQL query that
     gives MySQL's result where the PostgreSQL text wouldn't), and the UI says so.
-  - `teach/`: the teaching engine, pure TS. `lexer.ts` → `parser.ts` (AST in `ast.ts`, clause `spans` for
-    highlighting) → `evaluate.ts` → `run.ts` (`runTeach(sql, { dialect, tables })` → one `Step` per clause in
+  - `teach/`: the teaching engine, pure TS. `lexer.ts` → `parser.ts` (`parseStatement`: a query or one
+    INSERT/UPDATE/DELETE; AST in `ast.ts`, clause `spans` for highlighting) → `evaluate.ts` → `run.ts`
+    (DML in `dml.ts`: FROM/WHERE via `runSelect`, then an insert/update/delete step, constraints checked with
+    each dialect's message; the result is the table after the change) (`runTeach(sql, { dialect, tables })` →
+    one `Step` per clause in
     logical order FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT; each step has an
     annotated `view` table and the `out` table it passes on; rows keep a stable `id`, their position in the first
     table; rows a join adds get new ids, a group carries the id of its first row). The rows are a relation of
@@ -78,6 +81,7 @@ set operations, window functions), DML goals for missions.
     verdict. Errors are a `TeachError` with `kind` `syntax` / `unsupported` (valid SQL from a later chapter:
     subqueries, UNION, WITH, window functions, DML…; the UI says "can't show this yet") / `runtime` (worded like
     the engine's error).
+    The crosscheck runs a DML example on a fresh engine and compares the table after it and the row count.
     It models the dialects where they differ and values carry types (`Typed` in `evaluate.ts`): PostgreSQL/MySQL
     use declared column types and exact decimals, SQLite the stored value and binary floats (`15.00 / 2` = 7.5 vs 7;
     `ROUND(26.775, 2)` = 26.78 vs 26.77). Also LIKE case, ILIKE, NULL sort order, MySQL collation and `||`, CAST
@@ -112,10 +116,13 @@ goals, hints, success, start }`, texts `{en,de}` with `code`/**bold** (rendered 
   reference query: it's reached when one of your result sets matches its result (`check.ts`, via `compare.ts`;
   ordered only if the reference sorts, column names only with `names: true`, so avoid ties in ordered goals and
   don't sort in a goal whose dialect variants differ in sorting). The page (`routes/[lang]/missions/[id]/Mission.svelte`)
-  resets the `mission` database and computes the references before your first run on an engine; `feedback()` names
+  resets the `mission` database and computes the references before your first run on an engine. A goal with
+  `change` is a state goal (missions that change data): its `query` runs on your mission database after each
+  run and is compared with the same query after the reference changes on a fresh `scratch` database; `feedback()` names
   the closest open goal and what differs. Progress (reached goal ids) in localStorage (`progress.svelte.ts`).
   **Sandbox** (`routes/[lang]/sandbox`): `sandbox` database, schema diagram, history in localStorage.
-- **editor/**: `SqlPanel` (`<SqlPanel snippet={…} />` in content) is the one place where SQL gets run. CodeMirror is
+- **editor/**: `SqlPanel` (`<SqlPanel snippet={…} />` in content; `fresh` for examples that change data:
+  every run starts from the original data on `scratch`) is the one place where SQL gets run. CodeMirror is
   set up in `codemirror.ts` and imported dynamically on mount; a `<pre>` shows the query until then (prerender).
   The panel follows the dialect switch until you edit the query. Props for pages: `db`, `prepare` (awaited before a
   run), `onran`, `onreset`, `lines`, a `status` snippet (shown above the result); `setQuery()` via `bind:this`.

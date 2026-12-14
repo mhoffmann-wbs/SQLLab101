@@ -5,29 +5,32 @@ import type {
 	BinaryOp,
 	CastType,
 	Cte,
+	DeleteStmt,
 	Expr,
 	FrameBound,
+	InsertStmt,
 	Join,
 	JoinType,
 	OrderItem,
 	Query,
 	SelectItem,
 	SelectStmt,
+	SetItem,
 	SetOpLink,
 	SetOpName,
 	Span,
+	Statement,
 	TableRef,
+	UpdateStmt,
 	WindowSpec
 } from './ast.ts';
+import { isDml } from './ast.ts';
 import { TeachError, tokenize, type Token } from './lexer.ts';
 
 /** Clauses that are valid SQL but come in later chapters. */
 const LATER: Record<string, string> = {
 	RECURSIVE: 'recursive queries',
 	LATERAL: 'LATERAL',
-	INSERT: 'INSERT',
-	UPDATE: 'UPDATE',
-	DELETE: 'DELETE',
 	CREATE: 'CREATE',
 	DROP: 'DROP',
 	ALTER: 'ALTER'
@@ -85,6 +88,13 @@ const RESERVED = new Set([
 	'SOME',
 	'OVER',
 	'PARTITION',
+	'INSERT',
+	'INTO',
+	'VALUES',
+	'UPDATE',
+	'SET',
+	'DELETE',
+	'RETURNING',
 	...Object.keys(LATER)
 ]);
 
@@ -111,7 +121,17 @@ const TYPES: Record<string, CastType['base']> = {
 	DATE: 'date'
 };
 
+/** Parses one query (the SELECT chapters). */
 export function parse(sql: string): Query {
+	const s = parseStatement(sql);
+	if (isDml(s)) {
+		throw new TeachError('Expected a query (SELECT) here', 'syntax', 0);
+	}
+	return s;
+}
+
+/** Parses one query, INSERT, UPDATE or DELETE. */
+export function parseStatement(sql: string): Statement {
 	const tokens = tokenize(sql);
 	let pos = 0;
 
@@ -796,12 +816,142 @@ export function parse(sql: string): Query {
 		return q;
 	}
 
-	const result = query();
+	// --- INSERT / UPDATE / DELETE ---
+	/** Clauses of the dialects' DML extensions that the visualiser doesn't show. */
+	function dmlExtras() {
+		if (isWord('RETURNING')) unsupported("The visualiser can't show RETURNING yet");
+		if (isWord('ON')) unsupported("The visualiser can't show ON CONFLICT / ON DUPLICATE KEY yet");
+		if (isWord('ORDER') || isWord('LIMIT')) {
+			unsupported("The visualiser can't show ORDER BY / LIMIT in UPDATE or DELETE");
+		}
+	}
+
+	function where(): { where?: Expr; span?: Span } {
+		if (!isWord('WHERE')) return {};
+		const start = next().start;
+		const e = expr();
+		return { where: e, span: { start, end: lastEnd() } };
+	}
+
+	function insert(): InsertStmt {
+		const start = next().start;
+		if (isWord('OR') || isWord('IGNORE')) unsupported("The visualiser can't show INSERT OR … yet");
+		expectWord('INTO');
+		const table = name();
+		const columns: string[] = [];
+		if (isOp('(')) {
+			next();
+			do {
+				if (columns.length) next();
+				columns.push(name());
+			} while (isOp(','));
+			expectOp(')');
+		}
+		const stmt: InsertStmt = {
+			kind: 'insert',
+			table,
+			columns,
+			spans: { insert: { start, end: lastEnd() } }
+		};
+		if (isWord('VALUES')) {
+			const vStart = next().start;
+			const rows: Expr[][] = [];
+			do {
+				if (rows.length) next();
+				expectOp('(');
+				const row: Expr[] = [];
+				do {
+					if (row.length) next();
+					if (isWord('DEFAULT')) unsupported("The visualiser can't show DEFAULT yet");
+					row.push(expr());
+				} while (isOp(','));
+				expectOp(')');
+				rows.push(row);
+			} while (isOp(','));
+			stmt.values = rows;
+			stmt.spans.values = { start: vStart, end: lastEnd() };
+		} else if (isWord('SELECT') || isWord('WITH')) {
+			const qStart = peek().start;
+			stmt.query = query();
+			stmt.spans.query = { start: qStart, end: lastEnd() };
+		} else if (isWord('DEFAULT')) {
+			unsupported("The visualiser can't show DEFAULT VALUES yet");
+		} else {
+			fail(
+				columns.length
+					? 'Expected VALUES or SELECT here'
+					: 'Expected (columns), VALUES or SELECT here'
+			);
+		}
+		dmlExtras();
+		return stmt;
+	}
+
+	function update(): UpdateStmt {
+		const start = next().start;
+		if (isWord('OR')) unsupported("The visualiser can't show UPDATE OR … yet");
+		const bareAlias = peek(1).type !== 'eof' && !isWord('AS', 1) && !isWord('SET', 1);
+		const table = tableRef();
+		if (table.subquery) fail('Expected a table name after UPDATE');
+		const updateSpan = { start, end: lastEnd() };
+		const setStart = expectWord('SET').start;
+		const sets: SetItem[] = [];
+		do {
+			if (sets.length) next();
+			const itemStart = peek().start;
+			let column = name();
+			if (isOp('.')) {
+				next();
+				column = name();
+			}
+			expectOp('=');
+			sets.push({ column, expr: expr(), span: { start: itemStart, end: lastEnd() } });
+		} while (isOp(','));
+		const setSpan = { start: setStart, end: lastEnd() };
+		if (isWord('FROM')) unsupported("The visualiser can't show UPDATE … FROM yet");
+		const w = where();
+		dmlExtras();
+		return {
+			kind: 'update',
+			table,
+			bareAlias: bareAlias && table.alias !== undefined,
+			sets,
+			where: w.where,
+			spans: { update: updateSpan, set: setSpan, where: w.span }
+		};
+	}
+
+	function del(): DeleteStmt {
+		const start = next().start;
+		expectWord('FROM');
+		const bareAlias = !isWord('AS', 1);
+		const table = tableRef();
+		if (table.subquery) fail('Expected a table name after DELETE FROM');
+		const deleteSpan = { start, end: lastEnd() };
+		if (isWord('USING')) unsupported("The visualiser can't show DELETE … USING yet");
+		const w = where();
+		dmlExtras();
+		return {
+			kind: 'delete',
+			table,
+			bareAlias: bareAlias && table.alias !== undefined,
+			where: w.where,
+			spans: { delete: deleteSpan, where: w.span }
+		};
+	}
+
+	const result: Statement = isWord('INSERT')
+		? insert()
+		: isWord('UPDATE')
+			? update()
+			: isWord('DELETE')
+				? del()
+				: query();
 	if (isOp(';')) next();
 	if (peek().type !== 'eof') {
 		if (peek().type === 'word' && LATER[peek().value]) later(peek());
-		if (isWord('SELECT') || isWord('WITH')) {
-			unsupported('The visualiser shows one query at a time');
+		if (['SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE'].some((w) => isWord(w))) {
+			unsupported('The visualiser shows one statement at a time');
 		}
 		fail(`Unexpected “${peek().raw}”`);
 	}

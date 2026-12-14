@@ -14,6 +14,7 @@
 	import {
 		runTeach,
 		TeachError,
+		isDml,
 		type Step,
 		type StepScope,
 		type TeachRun
@@ -129,6 +130,10 @@
 		subquery: 'step.subResult',
 		window: 'step.window',
 		setop: 'step.result',
+		values: 'step.values',
+		insert: 'step.insert',
+		update: 'step.set',
+		delete: 'step.delete',
 		result: 'step.result'
 	};
 
@@ -138,6 +143,8 @@
 		if (j) return j.type === 'inner' ? 'JOIN' : `${j.type.toUpperCase()} JOIN`;
 		const op = s.step?.setop;
 		if (op) return op.all ? `${op.op} ALL` : op.op;
+		if (s.kind === 'from' && s.step?.dml === 'update') return 'UPDATE';
+		if (s.kind === 'result' && run && isDml(run.statement)) return t(lang, 'step.tableAfter');
 		return t(lang, labels[s.kind]);
 	}
 
@@ -156,12 +163,27 @@
 		}
 	}
 
+	/** The table an INSERT / UPDATE / DELETE changes. */
+	function dmlTable(r: TeachRun): string {
+		const st = r.statement;
+		if (!isDml(st)) return '';
+		return typeof st.table === 'string' ? st.table : st.table.table;
+	}
+	const hasWhere = (r: TeachRun) => r.steps.some((x) => x.kind === 'where' && x.depth === 0);
+	/** Explanations that differ between UPDATE and DELETE: '<base>.update' / '<base>.delete'. */
+	const dmlKey = (base: string, kind: string) => `${base}.${kind}` as MessageKey;
+
 	function explain(s: Stage, r: TeachRun): string[] {
 		return [...entry(s), ...explainStep(s, r)];
 	}
 
 	function explainStep(s: Stage, r: TeachRun): string[] {
 		const step = s.step;
+		if (!step && isDml(r.statement)) {
+			const name = dmlTable(r);
+			const n = r.result.rows.length;
+			return [t(lang, n === 1 ? 'step.explainAfterOne' : 'step.explainAfter', { table: name, n })];
+		}
 		if (!step) {
 			const n = r.result.rows.length;
 			const c = r.result.columns.length;
@@ -171,6 +193,14 @@
 		}
 		switch (step.kind) {
 			case 'from':
+				if (step.dml)
+					return [
+						t(lang, step.dml === 'update' ? 'step.explainFromUpdate' : 'step.explainFromDelete', {
+							n: step.view.rows.length,
+							table: dmlTable(r)
+						}),
+						...(step.stmt?.where ? [] : [t(lang, dmlKey('step.explainNoWhere', step.dml))])
+					];
 				return [
 					t(lang, 'step.explainFrom', {
 						n: step.view.rows.length,
@@ -182,6 +212,12 @@
 				const u = v.filter((x) => x === null).length;
 				const nt = v.filter((x) => x === true).length;
 				const nf = v.filter((x) => x === false).length;
+				if (step.dml === 'update' || step.dml === 'delete') {
+					const lines = [t(lang, dmlKey('step.explainWhereDml', step.dml), { t: nt, f: nf + u })];
+					if (u) lines.push(t(lang, dmlKey('step.explainWhereDmlNull', step.dml), { u }));
+					if (step.correlated) lines.push(t(lang, 'step.explainCorrelated'));
+					return lines;
+				}
 				const lines = [
 					t(lang, nt === 1 || nf === 1 ? 'step.explainWhereOne' : 'step.explainWhere', {
 						t: nt,
@@ -312,6 +348,46 @@
 				if (step.view.rows.some((x) => x.cells.some((c) => c === null)))
 					lines.push(t(lang, 'step.explainOrderNulls'));
 				return lines;
+			}
+			case 'values': {
+				const k = step.out.rows.length;
+				const lines = [t(lang, k === 1 ? 'step.explainValuesOne' : 'step.explainValues', { k })];
+				if (step.view.columns.some((c) => !c.target)) lines.push(t(lang, 'step.explainValuesNull'));
+				return lines;
+			}
+			case 'insert': {
+				const k = step.affected ?? 0;
+				return [
+					t(lang, k === 1 ? 'step.explainInsertOne' : 'step.explainInsert', {
+						k,
+						table: dmlTable(r),
+						n: step.out.rows.length
+					})
+				];
+			}
+			case 'update': {
+				const k = step.affected ?? 0;
+				const lines = [
+					hasWhere(r)
+						? t(lang, k === 1 ? 'step.explainSetOne' : 'step.explainSet', { k })
+						: t(lang, 'step.explainSetAll', { k })
+				];
+				const u = step.unchanged;
+				if (u)
+					lines.push(
+						t(lang, u === 1 ? 'step.explainSetUnchangedOne' : 'step.explainSetUnchanged', { u })
+					);
+				return lines;
+			}
+			case 'delete': {
+				const k = step.affected ?? 0;
+				const n = step.out.rows.length;
+				return [
+					hasWhere(r)
+						? t(lang, k === 1 ? 'step.explainDeleteOne' : 'step.explainDelete', { k, n })
+						: t(lang, 'step.explainDeleteAllRows', { k }),
+					...(n === 0 ? [t(lang, 'step.explainDeleteAll')] : [])
+				];
 			}
 			case 'limit': {
 				const lines: string[] = [];

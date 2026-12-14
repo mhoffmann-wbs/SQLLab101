@@ -191,5 +191,25 @@ export const corpus: SqlSnippet[] = [
 	'SELECT category_id, COUNT(*) AS n, RANK() OVER (ORDER BY COUNT(*) DESC) AS r FROM books GROUP BY category_id',
 	'SELECT customer_id, COUNT(*) AS n, SUM(COUNT(*)) OVER () AS total FROM orders GROUP BY customer_id',
 	'SELECT title, price, ROW_NUMBER() OVER (PARTITION BY category_id ORDER BY price, id) AS n FROM books ORDER BY category_id, n',
-	'WITH ranked AS (SELECT title, category_id, price, RANK() OVER (PARTITION BY category_id ORDER BY price DESC) AS r FROM books) SELECT title, category_id, price FROM ranked WHERE r = 1'
+	'WITH ranked AS (SELECT title, category_id, price, RANK() OVER (PARTITION BY category_id ORDER BY price DESC) AS r FROM books) SELECT title, category_id, price FROM ranked WHERE r = 1',
+	// Chapter 11: changing data (checked as the table after the change)
+	"INSERT INTO categories (id, name) VALUES (9, 'Travel')",
+	"INSERT INTO authors VALUES (20, 'Ada Byrne', 'Ireland', 1990), (21, 'Ben Okafor', NULL, NULL)",
+	"INSERT INTO books (id, title, author_id, stock, price) VALUES (30, 'New Title', 1, 5, 12.345)",
+	"INSERT INTO books (id, title, author_id, stock, published_year) VALUES (31, 'Odd Year', 2, 1, '2020')",
+	"INSERT INTO customers (id, name, country, joined_on) SELECT id + 100, name, country, '2025-01-01' FROM authors WHERE country = 'UK'",
+	"INSERT INTO categories (id, name) VALUES ((SELECT MAX(id) + 1 FROM categories), 'Essays')",
+	'UPDATE books SET price = price * 1.1 WHERE category_id = 2',
+	'UPDATE books SET stock = stock + 10, price = 9.99 WHERE stock = 0',
+	"UPDATE customers SET city = 'Hamburg' WHERE id = 3",
+	'UPDATE books SET stock = 0',
+	'UPDATE books SET stock = stock WHERE id < 4',
+	'UPDATE books SET price = (SELECT AVG(price) FROM books) WHERE price IS NULL',
+	"UPDATE orders SET status = 'cancelled' WHERE id IN (SELECT order_id FROM order_items WHERE quantity > 2)",
+	'UPDATE books AS b SET stock = stock - 1 WHERE EXISTS (SELECT 1 FROM order_items oi WHERE oi.book_id = b.id AND oi.quantity > 1)',
+	'DELETE FROM order_items WHERE quantity = 1',
+	"DELETE FROM orders WHERE status = 'cancelled' AND id NOT IN (SELECT order_id FROM order_items)",
+	'DELETE FROM order_items',
+	'DELETE FROM orders AS o WHERE NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id)',
+	'DELETE FROM books WHERE id NOT IN (SELECT book_id FROM order_items) AND stock = 0'
 ];

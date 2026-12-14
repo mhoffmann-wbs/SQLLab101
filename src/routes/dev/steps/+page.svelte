@@ -63,6 +63,15 @@
 		sql="SELECT id, ordered_on, COUNT(*) OVER (ORDER BY ordered_on) AS so_far FROM orders"
 		start="window"
 	/>
+	<h2>UPDATE</h2>
+	<StepPlayer sql="UPDATE books SET price = price * 1.1 WHERE category_id = 2" start="update" />
+	<h2>DELETE without WHERE</h2>
+	<StepPlayer sql="DELETE FROM order_items" start="delete" />
+	<h2>INSERT VALUES</h2>
+	<StepPlayer
+		sql="INSERT INTO authors (id, name, country) VALUES (20, 'Ada Byrne', 'Ireland'), (21, 'Ben Okafor', NULL)"
+		start="insert"
+	/>
 	<h2>Per-dialect snippet</h2>
 	<StepPlayer
 		sql={{
@@ -73,4 +82,6 @@
 	/>
 	<h2>Unsupported</h2>
 	<StepPlayer sql="SELECT title FROM books UNION SELECT name FROM authors" />
+	<h2>Constraint error</h2>
+	<StepPlayer sql="DELETE FROM authors WHERE id = 1" />
 </main>

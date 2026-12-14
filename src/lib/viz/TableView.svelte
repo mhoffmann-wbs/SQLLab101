@@ -1,11 +1,12 @@
 <!--
 	One table of a query step (see sql/teach): rows keyed by their stable id, so filtering and sorting
 	animate. Row states: kept / dropped (faded, struck through) / duplicate (faded, points to the first row) /
-	padded (an outer join kept it and filled NULLs) / lookup (INTERSECT / EXCEPT only compare against it).
+	padded (an outer join kept it and filled NULLs) / lookup (INTERSECT / EXCEPT only compare against it) /
+	added (INSERT) / changed (UPDATE: changed cells show the old value struck through).
 	Rows with a `group` get a leading group column, rows with a `source` (set operations) a leading
 	column with the number of the query they come from.
 	Column marks: used (read by the clause), computed (new), extra (only a sort key), sub (what a subquery
-	gave per row), table (joins: a coloured top border per source table).
+	gave per row), table (joins: a coloured top border per source table), target (INSERT / UPDATE set it).
 -->
 <script lang="ts">
 	import { flip } from 'svelte/animate';
@@ -63,7 +64,7 @@
 						scope="col"
 						class:num={c.kind === 'number'}
 						class:used={c.used}
-						class:computed={c.computed}
+						class:computed={c.computed || c.target}
 						class:extra={c.extra || c.sub}
 						class:from-table={c.table !== undefined}
 						style:--tc={tableColour(c.table)}
@@ -77,6 +78,7 @@
 						{#if c.extra}<small>{t(lang, 'table.sortKey')}</small>
 						{:else if c.sub}<small>{t(lang, 'table.subquery')}</small>
 						{:else if c.computed}<small>{t(lang, 'table.new')}</small>
+						{:else if c.target}<small>{t(lang, 'table.target')}</small>
 						{:else if c.used}<small>{t(lang, 'table.read')}</small>{/if}
 					</th>
 				{/each}
@@ -111,14 +113,20 @@
 					{/if}
 					{#each row.cells as cell, i (i)}
 						{@const col = table.columns[i]}
+						{@const old = row.before?.[i]}
+						{@const changed = row.before !== undefined && col.target && old !== cell}
 						<td
 							class:num={col.kind === 'number'}
 							class:null={cell === null}
 							class:used={col.used}
-							class:computed={col.computed}
+							class:computed={col.computed || col.target}
 							class:extra={col.extra || col.sub}
 						>
-							{formatCell(cell, col.decimals)}
+							{#if changed}<del class="old">
+									<span class="visually-hidden">{t(lang, 'table.was')}</span>
+									{formatCell(old ?? null, col.decimals)}
+								</del>
+							{/if}{formatCell(cell, col.decimals)}
 						</td>
 					{/each}
 					{#if row.state === 'duplicate' && row.duplicateOf !== undefined}
@@ -128,6 +136,10 @@
 						<td class="tag">{t(lang, 'table.padded')}</td>
 					{:else if row.state === 'lookup'}
 						<td class="tag">{t(lang, 'table.lookup')}</td>
+					{:else if row.state === 'added'}
+						<td class="tag">{t(lang, 'table.added')}</td>
+					{:else if row.state === 'changed'}
+						<td class="tag">{t(lang, 'table.changed')}</td>
 					{:else if row.state === 'dropped'}
 						<td class="tag"><span class="visually-hidden">{t(lang, 'table.dropped')}</span></td>
 					{/if}
@@ -253,6 +265,23 @@
 		color: var(--series-2-ink);
 		border-style: dashed;
 		border-color: color-mix(in srgb, var(--series-2) 60%, transparent);
+	}
+	tr.added td:not(.tag),
+	tr.changed td.computed {
+		background-image: linear-gradient(
+			color-mix(in srgb, var(--series-3) 14%, transparent),
+			color-mix(in srgb, var(--series-3) 14%, transparent)
+		);
+	}
+	tr.added td.computed,
+	tr.changed td.computed {
+		font-weight: 700;
+	}
+	.old {
+		color: var(--muted);
+		font-weight: 400;
+		text-decoration-color: var(--ink-2);
+		margin-right: 0.35rem;
 	}
 	tr.padded td {
 		background-image: linear-gradient(

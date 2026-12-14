@@ -29,6 +29,11 @@
 		snippet: SqlSnippet;
 		/** Which browser database to run on (missions and the sandbox have their own). */
 		db?: DbName;
+		/**
+		 * Every run starts from the original data (on the `scratch` database), so examples that
+		 * change data can be run again and never affect other panels. Hides "Reset database".
+		 */
+		fresh?: boolean;
 		/** Runs before each query, e.g. to compute a mission's expected results on a fresh database. */
 		prepare?: (target: Runnable) => Promise<void>;
 		onran?: (event: RunEvent) => void;
@@ -41,7 +46,8 @@
 	}
 	let {
 		snippet,
-		db = 'lessons',
+		db: dbProp = 'lessons',
+		fresh = false,
 		prepare,
 		onran,
 		onreset,
@@ -50,6 +56,7 @@
 	}: Props = $props();
 
 	const lang = $derived(currentLang());
+	const db = $derived<DbName>(fresh ? 'scratch' : dbProp);
 	const resolved = $derived(resolveSnippet(snippet, dialect.current));
 
 	let host: HTMLDivElement;
@@ -122,7 +129,7 @@
 						edited ? 'sql.mysqlEdited' : resolved.differs ? 'sql.mysqlEquivalent' : 'sql.mysqlSame'
 					);
 		await prepare?.(target);
-		outcome = await runSql(target, sql, db);
+		outcome = await runSql(target, sql, db, { fresh });
 		status = 'idle';
 		onran?.({ sql, dialect: d, ranOn: target, outcome });
 	}
@@ -168,7 +175,11 @@
 			<small>{t(lang, 'sql.shortcut')}</small>
 		</button>
 		<button onclick={resetQuery} disabled={!edited}>{t(lang, 'sql.resetQuery')}</button>
-		<button onclick={resetDb} disabled={status !== 'idle'}>{t(lang, 'sql.resetDb')}</button>
+		{#if fresh}
+			<span class="fresh">{t(lang, 'sql.fresh')}</span>
+		{:else}
+			<button onclick={resetDb} disabled={status !== 'idle'}>{t(lang, 'sql.resetDb')}</button>
+		{/if}
 	</div>
 
 	{@render statusSlot?.()}
@@ -285,6 +296,11 @@
 		display: flex;
 		gap: 0.5rem;
 		flex-wrap: wrap;
+		align-items: center;
+	}
+	.fresh {
+		font-size: 0.85rem;
+		color: var(--muted);
 	}
 	button {
 		font: 600 0.88rem var(--font);

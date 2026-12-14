@@ -1,6 +1,7 @@
 // AST of the teaching subset: a query is an optional WITH list plus one SELECT, or several combined
 // with UNION / INTERSECT / EXCEPT. A SELECT has joins, grouping, CASE, CAST, the common functions and
-// subqueries (scalar, IN, EXISTS, derived tables). Window functions and DML come in later chapters.
+// subqueries (scalar, IN, EXISTS, derived tables) and window functions. A statement is a query or one
+// INSERT / UPDATE / DELETE.
 
 export type AggName = 'COUNT' | 'SUM' | 'AVG' | 'MIN' | 'MAX';
 
@@ -154,6 +155,51 @@ export interface Query {
 	limit?: number;
 	offset?: number;
 	spans: Partial<Record<'with' | 'orderBy' | 'limit', Span>>;
+}
+
+/** INSERT INTO table [(columns)] VALUES (…), (…) | query. */
+export interface InsertStmt {
+	kind: 'insert';
+	table: string;
+	/** The column list as written; empty means every column of the table, in order. */
+	columns: string[];
+	/** VALUES rows, or the query whose rows are inserted. */
+	values?: Expr[][];
+	query?: Query;
+	spans: { insert: Span; values?: Span; query?: Span };
+}
+
+export interface SetItem {
+	column: string;
+	expr: Expr;
+	span: Span;
+}
+
+/** UPDATE table [alias] SET column = expr, … [WHERE …]. */
+export interface UpdateStmt {
+	kind: 'update';
+	table: TableRef;
+	sets: SetItem[];
+	where?: Expr;
+	/** The alias was written without AS (SQLite rejects that here). */
+	bareAlias?: boolean;
+	spans: { update: Span; set: Span; where?: Span };
+}
+
+/** DELETE FROM table [alias] [WHERE …]. */
+export interface DeleteStmt {
+	kind: 'delete';
+	table: TableRef;
+	where?: Expr;
+	bareAlias?: boolean;
+	spans: { delete: Span; where?: Span };
+}
+
+export type DmlStmt = InsertStmt | UpdateStmt | DeleteStmt;
+export type Statement = Query | DmlStmt;
+
+export function isDml(s: Statement): s is DmlStmt {
+	return 'kind' in s;
 }
 
 /** The direct sub-expressions of an expression. */

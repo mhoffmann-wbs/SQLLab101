@@ -122,7 +122,7 @@ export function clean(n: number): number {
 }
 
 /** Half away from zero on the exact decimal, as PostgreSQL and MySQL round NUMERIC. */
-function roundExact(value: number, digits: number): number {
+export function roundExact(value: number, digits: number): number {
 	const f = 10 ** digits;
 	const x = value * f;
 	return clean((Math.sign(x) * Math.round(Math.abs(x) + 1e-9)) / f);

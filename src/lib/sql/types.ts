@@ -7,9 +7,11 @@ export type Runnable = 'postgres' | 'sqlite';
 
 /**
  * Separate databases in the browser, so changes made in one place never leak into another:
- * the SQL panels in the modules, the mission you are playing, and the sandbox.
+ * the SQL panels in the modules, the mission you are playing, and the sandbox. `scratch` is for
+ * runs that start from the original data every time (examples that change data, reference
+ * solutions of missions).
  */
-export type DbName = 'lessons' | 'mission' | 'sandbox';
+export type DbName = 'lessons' | 'mission' | 'sandbox' | 'scratch';
 
 export const dialectNames: Record<Dialect, string> = {
 	postgres: 'PostgreSQL',

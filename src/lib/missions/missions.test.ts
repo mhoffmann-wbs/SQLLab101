@@ -7,7 +7,14 @@ import { bookshop, datasetScript } from '#lib/sql/dataset/index.ts';
 import { textFor } from '#lib/sql/dialects/snippet.ts';
 import { createNodeEngine } from '#lib/sql/engines/node.ts';
 import type { Engine, Runnable, StatementResult } from '#lib/sql/types.ts';
-import { feedback, reachedGoals, type Expected } from './check.ts';
+import {
+	feedback,
+	isStateGoal,
+	reachedGoals,
+	reachedStates,
+	referenceScript,
+	type Expected
+} from './check.ts';
 import { missions } from './index.ts';
 import type { Mission } from './types.ts';
 
@@ -48,11 +55,30 @@ async function run(dialect: Runnable, sql: string): Promise<StatementResult[]> {
 	return outcome.results;
 }
 
+const fresh = (dialect: Runnable) => engines[dialect].reset(datasetScript(dialect));
+
+// As the mission page does it: result goals on a fresh database, each state goal on its own.
 async function expectedFor(m: Mission, dialect: Runnable): Promise<Expected> {
-	await engines[dialect].reset(datasetScript(dialect));
+	await fresh(dialect);
 	const expected: Expected = {};
-	for (const g of m.goals) [expected[g.id]] = await run(dialect, textFor(g.query, dialect));
+	for (const g of m.goals.filter((x) => !isStateGoal(x)))
+		[expected[g.id]] = await run(dialect, textFor(g.query, dialect));
+	for (const g of m.goals.filter(isStateGoal)) {
+		await fresh(dialect);
+		const results = await run(dialect, referenceScript(m.goals, g, dialect));
+		expected[g.id] = results.filter((r) => r.columns.length).at(-1)!;
+	}
 	return expected;
+}
+
+/** Runs `sql` on the current database; returns every goal it reaches, state goals included. */
+async function play(m: Mission, dialect: Runnable, sql: string, expected: Expected) {
+	const hit = reachedGoals(m.goals, await run(dialect, sql), expected, dialect);
+	const checks: Record<string, StatementResult> = {};
+	for (const g of m.goals.filter(isStateGoal))
+		[checks[g.id]] = await run(dialect, textFor(g.query, dialect));
+	hit.push(...reachedStates(m.goals, checks, expected, dialect));
+	return m.goals.map((g) => g.id).filter((id) => hit.includes(id));
 }
 
 describe.each(['postgres', 'sqlite'] as const)('missions on %s', (dialect) => {
@@ -60,18 +86,25 @@ describe.each(['postgres', 'sqlite'] as const)('missions on %s', (dialect) => {
 		const expected = await expectedFor(m, dialect);
 		for (const g of m.goals) expect(expected[g.id].rows.length, g.id).toBeGreaterThan(0);
 
-		// All reference queries as one script reach every goal.
-		const script = m.goals.map((g) => textFor(g.query, dialect)).join(';\n');
-		expect(reachedGoals(m.goals, await run(dialect, script), expected, dialect)).toEqual(
-			m.goals.map((g) => g.id)
-		);
+		// All reference solutions as one script (in goal order) reach every goal.
+		await fresh(dialect);
+		const script = m.goals
+			.map((g) =>
+				textFor(g.change ?? g.query, dialect)
+					.trim()
+					.replace(/;$/, '')
+			)
+			.join(';\n');
+		expect(await play(m, dialect, script, expected)).toEqual(m.goals.map((g) => g.id));
 
 		// The query in the editor at the start leaves at least one goal open, and so does a plain
-		// look at any single table.
+		// look at any single table. A state goal is never reached by the original data.
 		const starters = [textFor(m.start, dialect), ...bookshop.map((t) => `SELECT * FROM ${t.name}`)];
 		for (const sql of starters) {
-			const reached = reachedGoals(m.goals, await run(dialect, sql), expected, dialect);
+			await fresh(dialect);
+			const reached = await play(m, dialect, sql, expected);
 			expect(reached.length, sql).toBeLessThan(m.goals.length);
+			for (const g of m.goals.filter(isStateGoal)) expect(reached, sql).not.toContain(g.id);
 		}
 	});
 });

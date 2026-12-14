@@ -30,6 +30,7 @@ export default {
 		'{engine} startet in deinem Browser. Beim ersten Mal dauert das ein paar Sekunden …',
 	'sql.resetQuery': 'Abfrage zurücksetzen',
 	'sql.resetDb': 'Datenbank zurücksetzen',
+	'sql.fresh': 'Jeder Lauf beginnt mit den ursprünglichen Daten.',
 	'sql.dbReset': 'Die Datenbank ist wieder im Ausgangszustand.',
 	'sql.rows': '{n} Zeilen',
 	'sql.rowsOne': '1 Zeile',
@@ -87,6 +88,52 @@ export default {
 		'NULL zählt in PostgreSQL als größer als jeder Wert, in SQLite und MySQL als kleiner.',
 	'step.explainLimit': 'LIMIT behält {k} der {n} Zeilen.',
 	'step.explainOffset': 'OFFSET überspringt zuerst {o} Zeilen.',
+	'step.values': 'VALUES',
+	'step.insert': 'INSERT INTO',
+	'step.set': 'SET',
+	'step.delete': 'DELETE',
+	'step.tableAfter': 'Tabelle danach',
+	'step.explainFromUpdate':
+		'UPDATE arbeitet auf der Tabelle {table}. Es beginnt mit allen {n} Zeilen; WHERE wählt dann die aus, die geändert werden.',
+	'step.explainFromDelete':
+		'DELETE arbeitet auf der Tabelle {table}. Es beginnt mit allen {n} Zeilen; WHERE wählt dann die aus, die gelöscht werden.',
+	'step.explainNoWhere.update': 'Es gibt kein WHERE: Jede Zeile wird geändert.',
+	'step.explainNoWhere.delete': 'Es gibt kein WHERE: Jede Zeile wird gelöscht.',
+	'step.explainWhereDml.update':
+		'Die Bedingung wird für jede Zeile geprüft. Die {t} Zeilen mit TRUE werden geändert; die anderen {f} bleiben, wie sie sind.',
+	'step.explainWhereDml.delete':
+		'Die Bedingung wird für jede Zeile geprüft. Die {t} Zeilen mit TRUE werden gelöscht; die anderen {f} bleiben.',
+	'step.explainWhereDmlNull.update':
+		'{u} davon ergeben NULL (unbekannt). Wie FALSE lässt NULL eine Zeile unverändert: Nur TRUE zählt.',
+	'step.explainWhereDmlNull.delete':
+		'{u} davon ergeben NULL (unbekannt). Wie FALSE behält NULL eine Zeile: Nur TRUE zählt.',
+	'step.explainSet':
+		'SET schreibt die neuen Werte in die {k} Zeilen, die WHERE ausgewählt hat. Jeder neue Wert wird aus den alten Werten der Zeile berechnet; der alte Wert steht durchgestrichen davor.',
+	'step.explainSetOne':
+		'SET schreibt die neuen Werte in die 1 Zeile, die WHERE ausgewählt hat. Der neue Wert wird aus den alten Werten der Zeile berechnet; der alte Wert steht durchgestrichen davor.',
+	'step.explainSetUnchanged':
+		'{u} dieser Zeilen bekommen den Wert, den sie schon hatten. PostgreSQL und SQLite zählen sie trotzdem als geändert; MySQL meldet nur Zeilen, deren Werte sich wirklich ändern.',
+	'step.explainSetAll':
+		'Es gibt kein WHERE, also schreibt SET die neuen Werte in alle {k} Zeilen. Der alte Wert steht durchgestrichen davor.',
+	'step.explainSetUnchangedOne':
+		'1 dieser Zeilen bekommt den Wert, den sie schon hatte. PostgreSQL und SQLite zählen sie trotzdem als geändert; MySQL meldet nur Zeilen, deren Werte sich wirklich ändern.',
+	'step.explainDeleteAllRows': 'Es gibt kein WHERE, also entfernt DELETE alle {k} Zeilen.',
+	'step.explainDelete':
+		'DELETE entfernt die {k} Zeilen, die WHERE ausgewählt hat. {n} Zeilen bleiben.',
+	'step.explainDeleteOne':
+		'DELETE entfernt die 1 Zeile, die WHERE ausgewählt hat. {n} Zeilen bleiben.',
+	'step.explainDeleteAll': 'Die Tabelle selbst bleibt: Sie ist jetzt leer, mit all ihren Spalten.',
+	'step.explainValues': 'VALUES baut {k} neue Zeilen, eine pro Klammerpaar.',
+	'step.explainValuesOne': 'VALUES baut 1 neue Zeile aus den Werten in der Klammer.',
+	'step.explainValuesNull': 'Spalten, die nicht in der Spaltenliste stehen, bekommen NULL.',
+	'step.explainInsert':
+		'INSERT INTO hängt die {k} neuen Zeilen an {table} an. Die Tabelle hat jetzt {n} Zeilen.',
+	'step.explainInsertOne':
+		'INSERT INTO hängt die neue Zeile an {table} an. Die Tabelle hat jetzt {n} Zeilen.',
+	'step.explainAfter':
+		'So sieht die Tabelle {table} nach der Änderung aus: {n} Zeilen. Die Anweisung selbst gibt keine Zeilen zurück, nur wie viele sie geändert hat.',
+	'step.explainAfterOne':
+		'So sieht die Tabelle {table} nach der Änderung aus: 1 Zeile. Die Anweisung selbst gibt keine Zeilen zurück, nur wie viele sie geändert hat.',
 	'step.explainResult': 'Das Ergebnis hat {n} Zeilen und {c} Spalten.',
 	'step.explainResultOne': 'Das Ergebnis hat 1 Zeile und {c} Spalten.',
 	'step.order':
@@ -179,6 +226,10 @@ export default {
 	'table.read': 'gelesen',
 	'table.duplicateOf': 'wie Zeile {n}',
 	'table.dropped': 'entfernt',
+	'table.target': 'gesetzt',
+	'table.was': 'vorher',
+	'table.added': 'neue Zeile',
+	'table.changed': 'geändert',
 	'table.empty': 'Keine Zeilen.',
 	'table.rowNumber': 'Zeile',
 	'controls.play': 'Abspielen',
@@ -229,6 +280,10 @@ export default {
 		'Nächstes Ziel: „{goal}“. Die Zeilen stimmen, aber nicht in der Reihenfolge, die das Ziel verlangt.',
 	'missions.feedbackRows':
 		'Nächstes Ziel: „{goal}“. Die Form passt, aber einige Werte sind anders. Prüf deine Bedingungen.',
+	'missions.feedbackState':
+		'Deine Änderung ergibt noch nicht die Daten, die „{goal}“ verlangt. Wenn ein Schritt schiefging, starte die Mission neu und versuch es noch einmal.',
+	'missions.feedbackStateOpen':
+		'Offenes Ziel: „{goal}“. Dafür musst du die Daten ändern, eine Abfrage allein reicht nicht.',
 	'missions.feedbackNone': 'Dieses Ergebnis passt zu keinem offenen Ziel.',
 	'sandbox.title': 'Sandbox',
 	'sandbox.intro':

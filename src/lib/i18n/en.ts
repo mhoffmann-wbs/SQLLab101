@@ -27,6 +27,7 @@ export default {
 	'sql.starting': 'Starting {engine} in your browser. The first time takes a few seconds…',
 	'sql.resetQuery': 'Reset query',
 	'sql.resetDb': 'Reset database',
+	'sql.fresh': 'Every run starts from the original data.',
 	'sql.dbReset': 'The database is back to its original state.',
 	'sql.rows': '{n} rows',
 	'sql.rowsOne': '1 row',
@@ -85,6 +86,50 @@ export default {
 		'NULL counts as larger than every value in PostgreSQL and as smaller in SQLite and MySQL.',
 	'step.explainLimit': 'LIMIT keeps {k} of the {n} rows.',
 	'step.explainOffset': 'OFFSET first skips {o} rows.',
+	'step.values': 'VALUES',
+	'step.insert': 'INSERT INTO',
+	'step.set': 'SET',
+	'step.delete': 'DELETE',
+	'step.tableAfter': 'Table after',
+	'step.explainFromUpdate':
+		'UPDATE works on the table {table}. It starts with all {n} rows; WHERE then picks the ones to change.',
+	'step.explainFromDelete':
+		'DELETE works on the table {table}. It starts with all {n} rows; WHERE then picks the ones to delete.',
+	'step.explainNoWhere.update': 'There is no WHERE: every row will be changed.',
+	'step.explainNoWhere.delete': 'There is no WHERE: every row will be deleted.',
+	'step.explainWhereDml.update':
+		'The condition is checked for every row. The {t} rows with TRUE will be changed; the other {f} stay as they are.',
+	'step.explainWhereDml.delete':
+		'The condition is checked for every row. The {t} rows with TRUE will be deleted; the other {f} stay.',
+	'step.explainWhereDmlNull.update':
+		'{u} of them give NULL (unknown). Like FALSE, NULL leaves a row unchanged: only TRUE counts.',
+	'step.explainWhereDmlNull.delete':
+		'{u} of them give NULL (unknown). Like FALSE, NULL keeps a row: only TRUE counts.',
+	'step.explainSet':
+		'SET writes the new values into the {k} rows WHERE picked. Each new value is computed from the row’s old values; the old value is shown struck through.',
+	'step.explainSetOne':
+		'SET writes the new values into the 1 row WHERE picked. The new value is computed from the row’s old values; the old value is shown struck through.',
+	'step.explainSetUnchanged':
+		'{u} of these rows get the value they already had. PostgreSQL and SQLite count them as changed anyway; MySQL reports only rows whose values really change.',
+	'step.explainSetAll':
+		'There is no WHERE, so SET writes the new values into all {k} rows. The old value is shown struck through.',
+	'step.explainSetUnchangedOne':
+		'1 of these rows gets the value it already had. PostgreSQL and SQLite count it as changed anyway; MySQL reports only rows whose values really change.',
+	'step.explainDeleteAllRows': 'There is no WHERE, so DELETE removes all {k} rows.',
+	'step.explainDelete': 'DELETE removes the {k} rows WHERE picked. {n} rows remain.',
+	'step.explainDeleteOne': 'DELETE removes the 1 row WHERE picked. {n} rows remain.',
+	'step.explainDeleteAll': 'The table itself stays: it is empty now, with all its columns.',
+	'step.explainValues': 'VALUES builds {k} new rows, one per pair of parentheses.',
+	'step.explainValuesOne': 'VALUES builds 1 new row from the values in parentheses.',
+	'step.explainValuesNull': 'Columns that aren’t in the column list get NULL.',
+	'step.explainInsert':
+		'INSERT INTO appends the {k} new rows to {table}. The table now has {n} rows.',
+	'step.explainInsertOne':
+		'INSERT INTO appends the new row to {table}. The table now has {n} rows.',
+	'step.explainAfter':
+		'This is the table {table} after the change: {n} rows. The statement itself returns no rows, only how many it changed.',
+	'step.explainAfterOne':
+		'This is the table {table} after the change: 1 row. The statement itself returns no rows, only how many it changed.',
 	'step.explainResult': 'The result has {n} rows and {c} columns.',
 	'step.explainResultOne': 'The result has 1 row and {c} columns.',
 	'step.order':
@@ -176,6 +221,10 @@ export default {
 	'table.read': 'read',
 	'table.duplicateOf': 'same as row {n}',
 	'table.dropped': 'removed',
+	'table.target': 'set',
+	'table.was': 'was',
+	'table.added': 'new row',
+	'table.changed': 'changed',
 	'table.empty': 'No rows.',
 	'table.rowNumber': 'Row',
 	'controls.play': 'Play',
@@ -225,6 +274,10 @@ export default {
 		'Closest goal: “{goal}”. The rows are right, but not in the order the goal asks for.',
 	'missions.feedbackRows':
 		'Closest goal: “{goal}”. The shape fits, but some values are different. Check your conditions.',
+	'missions.feedbackState':
+		'Your change doesn’t give the data that “{goal}” asks for yet. If a step went wrong, restart the mission and try again.',
+	'missions.feedbackStateOpen':
+		'Open goal: “{goal}”. It asks you to change the data, so a query alone won’t reach it.',
 	'missions.feedbackNone': 'This result doesn’t match an open goal.',
 	'sandbox.title': 'Sandbox',
 	'sandbox.intro':

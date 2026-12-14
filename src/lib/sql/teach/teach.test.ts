@@ -44,7 +44,7 @@ describe('parser', () => {
 			'WITH RECURSIVE n AS (SELECT 1) SELECT * FROM n',
 			'SELECT title FROM books WHERE price > ALL (SELECT price FROM books)',
 			'SELECT * FROM books b JOIN authors a USING (id)',
-			'UPDATE books SET stock = 0'
+			'CREATE TABLE t (id INTEGER)'
 		]) {
 			expect(teachError(() => parse(sql)).kind, sql).toBe('unsupported');
 		}
@@ -426,5 +426,114 @@ describe('window functions', () => {
 		const sql = 'SELECT title FROM books WHERE ROW_NUMBER() OVER (ORDER BY id) <= 3';
 		expect(teachError(() => run(sql)).message).toMatch(/not allowed in WHERE/);
 		expect(teachError(() => run(sql, 'sqlite')).message).toMatch(/misuse of window function/);
+	});
+});
+
+describe('INSERT, UPDATE and DELETE', () => {
+	const steps = (sql: string, dialect: Dialect = 'postgres') =>
+		run(sql, dialect).steps.map((s) => s.kind);
+	const err = (sql: string, dialect: Dialect = 'postgres') =>
+		teachError(() => run(sql, dialect)).message;
+
+	it('shows UPDATE as FROM, WHERE and the change, with the old values', () => {
+		const r = run('UPDATE books SET price = 9.99 WHERE stock = 0');
+		expect(steps('UPDATE books SET price = 9.99 WHERE stock = 0')).toEqual([
+			'from',
+			'where',
+			'update'
+		]);
+		const last = r.steps.at(-1)!;
+		const changed = last.view.rows.filter((row) => row.state === 'changed');
+		expect(changed.length).toBe(r.affected);
+		expect(changed[0].before).toBeDefined();
+		expect(last.view.columns.filter((c) => c.target).map((c) => c.name)).toEqual(['price']);
+	});
+
+	it('counts rows whose values stay the same, which MySQL leaves out', () => {
+		const last = run('UPDATE books SET stock = stock WHERE id < 4').steps.at(-1)!;
+		expect(last).toMatchObject({ affected: 3, unchanged: 3 });
+	});
+
+	it('shows DELETE without WHERE removing every row', () => {
+		const r = run('DELETE FROM order_items');
+		expect(steps('DELETE FROM order_items')).toEqual(['from', 'delete']);
+		expect(r.result.rows).toEqual([]);
+		expect(r.steps.at(-1)!.view.rows.every((row) => row.state === 'dropped')).toBe(true);
+	});
+
+	it('shows INSERT … VALUES as the new rows, then the table', () => {
+		const r = run("INSERT INTO categories (id, name) VALUES (9, 'Travel'), (10, 'Art')");
+		expect(r.steps.map((s) => s.kind)).toEqual(['values', 'insert']);
+		expect(r.steps[1].view.rows.filter((row) => row.state === 'added').length).toBe(2);
+		expect(r.affected).toBe(2);
+	});
+
+	it('stores values as the column type says', () => {
+		const sql =
+			"INSERT INTO books (id, title, author_id, stock, price) VALUES (30, 'X', 1, '7', 12.345)";
+		const row = (d: Dialect) => run(sql, d).result.rows.at(-1)!.cells;
+		expect(row('postgres')).toEqual([30, 'X', 1, null, null, 12.35, 7]);
+		expect(row('sqlite')).toEqual([30, 'X', 1, null, null, 12.345, 7]);
+		expect(err("UPDATE books SET stock = 'many' WHERE id = 1")).toBe(
+			'invalid input syntax for type integer: "many"'
+		);
+		expect(err("UPDATE books SET stock = 'many' WHERE id = 1", 'mysql')).toMatch(
+			/Incorrect integer value/
+		);
+	});
+
+	it('numbers a missing id only in SQLite (INTEGER PRIMARY KEY)', () => {
+		const sql = "INSERT INTO categories (name) VALUES ('Travel')";
+		expect(run(sql, 'sqlite').result.rows.at(-1)!.cells[0]).toBe(6);
+		expect(err(sql)).toMatch(/null value in column "id"/);
+		expect(err(sql, 'mysql')).toBe("Column 'id' cannot be null");
+	});
+
+	it('checks NOT NULL, keys and foreign keys like each dialect', () => {
+		expect(err('UPDATE books SET title = NULL WHERE id = 1', 'sqlite')).toBe(
+			'NOT NULL constraint failed: books.title'
+		);
+		expect(err("INSERT INTO categories VALUES (1, 'Travel')")).toBe(
+			'duplicate key value violates unique constraint "categories_pkey"'
+		);
+		expect(err("INSERT INTO categories VALUES (1, 'Travel')", 'mysql')).toBe(
+			"Duplicate entry '1' for key 'categories.PRIMARY'"
+		);
+		expect(err("INSERT INTO categories VALUES (9, 'poetry')", 'mysql')).toMatch(/Duplicate entry/);
+		expect(() => run("INSERT INTO categories VALUES (9, 'poetry')")).not.toThrow();
+		expect(err('UPDATE books SET author_id = 99 WHERE id = 1')).toMatch(
+			/violates foreign key constraint "books_author_id_fkey"/
+		);
+		expect(err('DELETE FROM authors WHERE id = 1', 'sqlite')).toBe('FOREIGN KEY constraint failed');
+		expect(err('DELETE FROM authors WHERE id = 1', 'mysql')).toMatch(
+			/Cannot delete or update a parent row/
+		);
+		expect(err('DELETE FROM employees WHERE id = 1')).toMatch(/employees_manager_id_fkey/);
+	});
+
+	it('rejects wrong columns and value counts', () => {
+		expect(err('INSERT INTO categories VALUES (9)', 'sqlite')).toBe(
+			'table categories has 2 columns but 1 values were supplied'
+		);
+		expect(err("INSERT INTO categories (id) VALUES (9, 'x')")).toBe(
+			'INSERT has more expressions than target columns'
+		);
+		expect(err("INSERT INTO categories (id, label) VALUES (9, 'x')")).toBe(
+			'column "label" of relation "categories" does not exist'
+		);
+		expect(err('UPDATE books SET price = MAX(price)')).toBe(
+			'aggregate functions are not allowed in UPDATE'
+		);
+		expect(err('UPDATE books b SET stock = 1', 'sqlite')).toBe('near "b": syntax error');
+	});
+
+	it('leaves RETURNING and upserts to the SQL panel', () => {
+		for (const sql of [
+			'DELETE FROM books WHERE id = 1 RETURNING title',
+			"INSERT INTO categories VALUES (1, 'X') ON CONFLICT (id) DO NOTHING",
+			"INSERT INTO categories VALUES (1, 'X') ON DUPLICATE KEY UPDATE name = 'X'"
+		]) {
+			expect(teachError(() => run(sql)).kind, sql).toBe('unsupported');
+		}
 	});
 });

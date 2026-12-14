@@ -204,6 +204,24 @@ Learned in Phases 1–2 (use in the content):
 
 ### Phase 6 – Chapters 11–15 (DML, DDL, modelling, indexes/EXPLAIN, transactions) + their missions
 
+- [x] Groundwork for changing data: `scratch` database and `runSql(…, { fresh })` (reset + run as one job);
+      `<SqlPanel fresh>` (every run starts from the original data, so DML examples never change the lessons
+      database). State goals for missions (`Goal.change`: reference change, `query` checks your mission
+      database after each run; reference = all changes up to the goal on a fresh scratch database).
+- [x] Teaching engine for chapter 11: `parseStatement()` → query or INSERT (VALUES / SELECT, column list) /
+      UPDATE (SET, alias) / DELETE. UPDATE and DELETE find their rows with the SELECT machinery (FROM, WHERE
+      with verdicts, subqueries), then an 'update' step (old values struck through; MySQL's count without
+      unchanged rows) / 'delete' step; INSERT shows 'values' then 'insert'. Values are stored per column
+      type (PostgreSQL/MySQL round and reject, SQLite keeps), SQLite numbers a NULL INTEGER PRIMARY KEY,
+      constraints NOT NULL / primary key / UNIQUE (MySQL case-insensitive) / foreign keys (both directions)
+      with each dialect's message. Crosscheck compares the table after the change and the row count.
+      Later: RETURNING, ON CONFLICT / ON DUPLICATE KEY, UPDATE … FROM, DEFAULT.
+- [ ] Chapter 11, 4 modules: changing-data/{insert, update, delete, upsert}; 2 missions with state goals
+- [ ] Chapter 12: creating tables (CREATE TABLE, types, constraints, keys, ALTER/DROP) + missions
+- [ ] Chapter 13: modelling & normalisation + missions
+- [ ] Chapter 14: indexes & EXPLAIN + missions
+- [ ] Chapter 15: transactions + missions
+
 ## Additional examples (backlog)
 
 _(Ideas for second/third examples inside existing modules go here.)_

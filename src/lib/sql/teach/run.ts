@@ -20,7 +20,10 @@ import {
 	type FrameBound,
 	type Expr,
 	type OrderItem,
+	type DmlStmt,
 	type Query,
+	type Statement,
+	isDml,
 	type SelectStmt,
 	type SetOpLink,
 	type Span,
@@ -43,7 +46,8 @@ import {
 	type WindowExpr
 } from './evaluate.ts';
 import { TeachError } from './lexer.ts';
-import { parse } from './parser.ts';
+import { runDml } from './dml.ts';
+import { parseStatement } from './parser.ts';
 
 export interface StepColumn {
 	name: string;
@@ -60,14 +64,17 @@ export interface StepColumn {
 	computed?: boolean;
 	/** With joins: the table (alias) the column comes from. */
 	table?: string;
+	/** INSERT / UPDATE: the column gets new values. */
+	target?: boolean;
 }
 
 /**
  * kept/dropped: WHERE, HAVING, LIMIT, JOIN, INTERSECT, EXCEPT; padded: an outer join kept the row and
  * filled NULLs; duplicate: DISTINCT / UNION removed it; lookup: INTERSECT / EXCEPT only compare
- * against it (the right-hand query's rows).
+ * against it (the right-hand query's rows). DELETE marks the rows it removes as dropped; added:
+ * INSERT; changed: UPDATE (with the old values in `before`).
  */
-export type RowState = 'kept' | 'dropped' | 'duplicate' | 'padded' | 'lookup';
+export type RowState = 'kept' | 'dropped' | 'duplicate' | 'padded' | 'lookup' | 'added' | 'changed';
 
 export interface StepRow {
 	id: number;
@@ -81,6 +88,8 @@ export interface StepRow {
 	group?: number;
 	/** UNION / INTERSECT / EXCEPT: which SELECT (1, 2, …) the row comes from. */
 	source?: number;
+	/** UPDATE: the row's values before the change. */
+	before?: Cell[];
 }
 
 export interface StepTable {
@@ -100,7 +109,11 @@ export type StepKind =
 	| 'limit'
 	| 'subquery'
 	| 'setop'
-	| 'window';
+	| 'window'
+	| 'values'
+	| 'insert'
+	| 'update'
+	| 'delete';
 
 /** Which part of the query a nested step belongs to. */
 export interface StepScope {
@@ -139,12 +152,21 @@ export interface Step {
 	offset?: number;
 	/** 'window': how the (first) window function sees the rows. */
 	window?: { partitions: number; ordered: boolean; running: boolean; frame: boolean };
+	/** The steps of an INSERT / UPDATE / DELETE (FROM and WHERE find the rows it changes). */
+	dml?: DmlStmt['kind'];
+	/** 'insert' / 'update' / 'delete': how many rows it inserted, changed or deleted. */
+	affected?: number;
+	/** 'update': rows the WHERE found whose values stay the same (MySQL doesn't count them). */
+	unchanged?: number;
 }
 
 export interface TeachRun {
-	query: Query;
+	statement: Statement;
 	steps: Step[];
+	/** The query's result; for INSERT / UPDATE / DELETE the table after the change. */
 	result: StepTable;
+	/** INSERT / UPDATE / DELETE: rows inserted, changed or deleted. */
+	affected?: number;
 }
 
 export interface TeachOptions {
@@ -161,7 +183,7 @@ interface Rel {
 /** Finds a column of an outer query (for correlated subqueries); undefined if there is none. */
 type OuterLookup = (table: string | undefined, name: string) => ReturnType<Lookup> | undefined;
 
-interface Env {
+export interface Env {
 	sql: string;
 	dialect: Dialect;
 	tables: TableDef[];
@@ -171,7 +193,7 @@ interface Env {
 	correlatedRuns: number;
 }
 
-interface Scope {
+export interface Scope {
 	depth: number;
 	/** CTEs visible here. */
 	ctes: Map<string, Rel>;
@@ -206,7 +228,7 @@ interface RelCol {
 	step: StepColumn;
 }
 
-const KIND: Record<ColType, ColumnKind> = {
+export const KIND: Record<ColType, ColumnKind> = {
 	int: 'number',
 	decimal: 'number',
 	text: 'text',
@@ -289,7 +311,7 @@ function pgTypeName(t: CastType): string {
 }
 
 /** Grouping key: equal values (MySQL: case-insensitively) land in the same group. */
-function groupKey(values: Cell[], dialect: Dialect): string {
+export function groupKey(values: Cell[], dialect: Dialect): string {
 	return JSON.stringify(
 		values.map((v) =>
 			typeof v === 'string' && dialect === 'mysql'
@@ -301,7 +323,11 @@ function groupKey(values: Cell[], dialect: Dialect): string {
 	);
 }
 
-function fail(message: string, kind: TeachError['kind'] = 'runtime', position?: number): never {
+export function fail(
+	message: string,
+	kind: TeachError['kind'] = 'runtime',
+	position?: number
+): never {
 	throw new TeachError(message, kind, position);
 }
 
@@ -353,7 +379,7 @@ function inScope(steps: Step[], scope: StepScope): Step[] {
 }
 
 export function runTeach(sql: string, opts: TeachOptions): TeachRun {
-	const query = parse(sql);
+	const statement = parseStatement(sql);
 	const env: Env = {
 		sql,
 		dialect: opts.dialect,
@@ -361,12 +387,16 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 		cache: new Map(),
 		correlatedRuns: 0
 	};
-	const { steps, result } = runQuery(query, env, { depth: 0, ctes: new Map() });
-	return { query, steps, result: result.table };
+	if (isDml(statement)) {
+		const r = runDml(statement, env);
+		return { statement, steps: r.steps, result: r.result, affected: r.affected };
+	}
+	const { steps, result } = runQuery(statement, env, { depth: 0, ctes: new Map() });
+	return { statement, steps, result: result.table };
 }
 
 /** WITH, then one SELECT or several combined with UNION / INTERSECT / EXCEPT, then ORDER BY / LIMIT. */
-function runQuery(q: Query, env: Env, scope: Scope): { steps: Step[]; result: Rel } {
+export function runQuery(q: Query, env: Env, scope: Scope): { steps: Step[]; result: Rel } {
 	const { dialect } = env;
 	const steps: Step[] = [];
 	let ctes = scope.ctes;
@@ -700,7 +730,11 @@ function subLabel(e: SubqueryExpr, sql: string): string {
 }
 
 /** One SELECT: FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT. */
-function runSelect(stmt: SelectStmt, env: Env, scope: Scope): { steps: Step[]; result: Rel } {
+export function runSelect(
+	stmt: SelectStmt,
+	env: Env,
+	scope: Scope
+): { steps: Step[]; result: Rel } {
 	const { dialect, sql } = env;
 	const depth = scope.depth;
 	const textOf = (span: Span) => sql.slice(span.start, span.end).trim();
@@ -1713,7 +1747,7 @@ function runSelect(stmt: SelectStmt, env: Env, scope: Scope): { steps: Step[]; r
 /** The final result in the engines' format, for comparison in tests. */
 export function asStatementResult(run: TeachRun): StatementResult {
 	return {
-		command: 'SELECT',
+		command: isDml(run.statement) ? run.statement.kind.toUpperCase() : 'SELECT',
 		columns: run.result.columns.map((c) => ({ name: c.name, kind: c.kind })),
 		rows: run.result.rows.map((r) => r.cells),
 		rowsAffected: null

@@ -2,21 +2,32 @@
 	One mission: story, goals, editor, feedback after each run, hints, solution, restart.
 	The mission runs on its own browser database ('mission'). Before the first query on an engine,
 	that database is reset and every goal's reference query runs on it; your results are compared
-	with those (missions/check.ts).
+	with those (missions/check.ts). State goals (missions that change data) get their reference on
+	the 'scratch' database, and after each run their check query runs on your mission database.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import SqlPanel, { type RunEvent } from '#lib/editor/SqlPanel.svelte';
 	import RichText from '#lib/ui/RichText.svelte';
 	import { t, type Lang } from '#lib/i18n/index.ts';
-	import { feedback, reachedGoals, type Expected, type Feedback } from '#lib/missions/check.ts';
+	import {
+		changesData,
+		feedback,
+		isStateGoal,
+		reachedGoals,
+		reachedStates,
+		referenceScript,
+		solutionOf,
+		type Expected,
+		type Feedback
+	} from '#lib/missions/check.ts';
 	import { progress } from '#lib/missions/progress.svelte.ts';
 	import type { Mission } from '#lib/missions/types.ts';
 	import { missionHref, missionsHref } from '#lib/paths.ts';
 	import { dialect } from '#lib/sql/dialect.svelte.ts';
 	import { textFor } from '#lib/sql/dialects/snippet.ts';
 	import { resetDatabase, runSql } from '#lib/sql/engines/client.ts';
-	import type { Runnable } from '#lib/sql/types.ts';
+	import type { Runnable, StatementResult } from '#lib/sql/types.ts';
 
 	let { mission, next, lang }: { mission: Mission; next?: Mission; lang: Lang } = $props();
 
@@ -33,8 +44,10 @@
 	// Reference results per engine, computed on a freshly reset mission database.
 	let expected: Partial<Record<Runnable, Expected>> = {};
 	// Set when one of your statements changed the data or the tables: goals compare with the
-	// original data, so the feedback then points to "Restart mission".
+	// original data, so the feedback then points to "Restart mission" (unless changing the data is
+	// what the mission asks for).
 	let changed = $state(false);
+	const stateGoals = $derived(mission.goals.filter(isStateGoal));
 
 	onMount(() => progress.load());
 
@@ -46,25 +59,40 @@
 		await resetDatabase(target, 'mission');
 		const results: Expected = {};
 		for (const g of mission.goals) {
+			if (isStateGoal(g)) continue;
 			const outcome = await runSql(target, textFor(g.query, target), 'mission');
 			if (outcome.ok && outcome.results[0]) results[g.id] = outcome.results[0];
+		}
+		for (const g of mission.goals.filter(isStateGoal)) {
+			const script = referenceScript(mission.goals, g, target);
+			const outcome = await runSql(target, script, 'scratch', { fresh: true });
+			const last = outcome.ok ? outcome.results.filter((r) => r.columns.length).at(-1) : undefined;
+			if (last) results[g.id] = last;
 		}
 		expected[target] = results;
 	}
 
-	function onran({ outcome, ranOn }: RunEvent) {
+	// The check query of every open state goal, run on your mission database.
+	async function checkStates(on: Runnable): Promise<Record<string, StatementResult>> {
+		const checks: Record<string, StatementResult> = {};
+		for (const g of stateGoals) {
+			if (reached.includes(g.id)) continue;
+			const outcome = await runSql(on, textFor(g.query, on), 'mission');
+			if (outcome.ok && outcome.results[0]) checks[g.id] = outcome.results[0];
+		}
+		return checks;
+	}
+
+	async function onran({ outcome, ranOn }: RunEvent) {
 		if (!outcome.ok) {
 			message = null;
 			return;
 		}
-		if (
-			outcome.results.some(
-				(r) => (r.rowsAffected ?? 0) > 0 || /^(CREATE|DROP|ALTER)$/.test(r.command)
-			)
-		)
-			changed = true;
+		if (changesData(outcome.results)) changed = true;
 		const exp = expected[ranOn] ?? {};
 		const hit = reachedGoals(mission.goals, outcome.results, exp, ranOn);
+		if (stateGoals.length)
+			hit.push(...reachedStates(mission.goals, await checkStates(ranOn), exp, ranOn));
 		const fresh = hit.filter((id) => !reached.includes(id));
 		progress.reach(mission.id, hit);
 		if (fresh.length) {
@@ -93,6 +121,8 @@
 		if (!f) return t(lang, 'missions.feedbackNone');
 		if (f.kind === 'noResult') return t(lang, 'missions.feedbackNoResult');
 		const goal = f.goal.label[lang];
+		if (f.kind === 'state')
+			return t(lang, f.changed ? 'missions.feedbackState' : 'missions.feedbackStateOpen', { goal });
 		if (f.kind === 'columns' && f.names && f.expected === f.actual)
 			return t(lang, 'missions.feedbackNames', { goal, names: f.names.join(', ') });
 		if (f.kind === 'columns')
@@ -150,7 +180,7 @@
 			{:else if message?.kind === 'feedback'}
 				<p class="msg hint">
 					{feedbackText(message.feedback)}
-					{#if changed}{t(lang, 'missions.changed')}{/if}
+					{#if changed && !stateGoals.length}{t(lang, 'missions.changed')}{/if}
 				</p>
 			{:else if message?.kind === 'restarted'}
 				<p class="msg">{t(lang, 'missions.restartDone')}</p>
@@ -205,7 +235,7 @@
 	{#if showSolution}
 		<ol class="solution">
 			{#each mission.goals as g (g.id)}
-				{@const text = textFor(g.query, dialect.current)}
+				{@const text = textFor(solutionOf(g), dialect.current)}
 				<li>
 					<p><RichText text={g.label[lang]} inline /></p>
 					<pre>{text}</pre>
