@@ -1,0 +1,156 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compareResults } from '../compare.ts';
+import { bookshop, datasetScript } from '../dataset/index.ts';
+import type { Engine, ExecOutcome, Runnable, StatementResult } from '../types.ts';
+import { createNodeEngine } from './node.ts';
+
+const engines = {} as Record<Runnable, Engine>;
+
+beforeAll(async () => {
+	for (const d of ['postgres', 'sqlite'] as const) {
+		engines[d] = await createNodeEngine(d);
+		await engines[d].reset(datasetScript(d));
+	}
+}, 30_000);
+
+afterAll(async () => {
+	for (const e of Object.values(engines)) await e.close();
+});
+
+function only(outcome: ExecOutcome): StatementResult {
+	if (!outcome.ok) throw new Error(outcome.error);
+	expect(outcome.results).toHaveLength(1);
+	return outcome.results[0];
+}
+
+describe.each(['postgres', 'sqlite'] as const)('%s engine', (dialect) => {
+	it('loads every table of the dataset with all rows', async () => {
+		for (const t of bookshop) {
+			const r = only(await engines[dialect].exec(`SELECT COUNT(*) AS n FROM ${t.name}`));
+			expect(r.rows[0][0], t.name).toBe(t.rows.length);
+			expect(r.columns[0]).toEqual({ name: 'n', kind: 'number' });
+		}
+	});
+
+	it('reports one result per statement, with changed-row counts for DML', async () => {
+		const out = await engines[dialect].exec(
+			'CREATE TABLE tmp (x INTEGER); INSERT INTO tmp VALUES (1), (2), (3); UPDATE tmp SET x = x + 1 WHERE x > 1; SELECT x FROM tmp ORDER BY x; DROP TABLE tmp;'
+		);
+		if (!out.ok) throw new Error(out.error);
+		expect(out.results.map((r) => r.command)).toEqual([
+			'CREATE',
+			'INSERT',
+			'UPDATE',
+			'SELECT',
+			'DROP'
+		]);
+		expect(out.results.map((r) => r.rowsAffected)).toEqual([null, 3, 2, null, null]);
+		expect(out.results[3].rows).toEqual([[1], [3], [4]]);
+	});
+
+	it('returns SQL errors instead of throwing, and keeps working afterwards', async () => {
+		const bad = await engines[dialect].exec('SELECT nope FROM books');
+		expect(bad.ok).toBe(false);
+		if (!bad.ok) expect(bad.error).toMatch(/nope/);
+		expect(only(await engines[dialect].exec('SELECT 1 AS one')).rows).toEqual([[1]]);
+	});
+
+	it('keeps dates as ISO strings', async () => {
+		const r = only(await engines[dialect].exec('SELECT joined_on FROM customers WHERE id = 1'));
+		expect(r.rows[0][0]).toBe('2022-03-14');
+		expect(r.columns[0].kind).toBe('date');
+	});
+
+	it('enforces foreign keys', async () => {
+		const out = await engines[dialect].exec(
+			"INSERT INTO orders (id, customer_id, ordered_on, status) VALUES (99, 999, '2024-01-01', 'pending')"
+		);
+		expect(out.ok).toBe(false);
+	});
+
+	it('reset restores the dataset after changes', async () => {
+		const e = engines[dialect];
+		await e.exec('DELETE FROM order_items');
+		expect(only(await e.exec('SELECT COUNT(*) FROM order_items')).rows[0][0]).toBe(0);
+		await e.reset(datasetScript(dialect));
+		expect(only(await e.exec('SELECT COUNT(*) FROM order_items')).rows[0][0]).toBe(26);
+	});
+});
+
+describe('both engines', () => {
+	it('hold identical data in every table', async () => {
+		for (const t of bookshop) {
+			const sql = `SELECT * FROM ${t.name}`;
+			const pg = only(await engines.postgres.exec(sql));
+			const lite = only(await engines.sqlite.exec(sql));
+			expect(compareResults(pg, lite, { names: true }), t.name).toBeNull();
+		}
+	});
+
+	it('agree on a join with grouping', async () => {
+		const sql = `SELECT c.name, COUNT(o.id) AS orders
+			FROM customers c LEFT JOIN orders o ON o.customer_id = c.id
+			GROUP BY c.id, c.name ORDER BY orders DESC, c.name`;
+		const pg = only(await engines.postgres.exec(sql));
+		const lite = only(await engines.sqlite.exec(sql));
+		expect(compareResults(pg, lite, { ordered: true })).toBeNull();
+		expect(pg.rows.slice(0, 3)).toEqual([
+			['Emma Schulz', 3],
+			['Hannah Klein', 3],
+			['Liam Turner', 3]
+		]);
+	});
+});
+
+describe('dialect notes hold in the real engines', () => {
+	const first = async (d: Runnable, sql: string) => only(await engines[d].exec(sql)).rows;
+
+	it('nullOrder: PostgreSQL sorts NULL first with DESC, SQLite last', async () => {
+		const sql = 'SELECT price FROM books ORDER BY price DESC';
+		expect((await first('postgres', sql))[0][0]).toBeNull();
+		expect((await first('sqlite', sql)).at(-1)?.[0]).toBeNull();
+	});
+
+	it('integerDivision: 7 / 2 is 3 in both', async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			expect(await first(d, 'SELECT 7 / 2')).toEqual([[3]]);
+		}
+	});
+
+	it('caseInsensitiveLike: LIKE is case-sensitive only in PostgreSQL', async () => {
+		const sql = "SELECT COUNT(*) FROM books WHERE title LIKE '%glass%'";
+		expect(await first('postgres', sql)).toEqual([[0]]);
+		expect(await first('sqlite', sql)).toEqual([[2]]);
+		expect(
+			await first('postgres', "SELECT COUNT(*) FROM books WHERE title ILIKE '%glass%'")
+		).toEqual([[2]]);
+	});
+
+	it('booleans: SQLite stores TRUE as 1', async () => {
+		expect(await first('postgres', 'SELECT TRUE')).toEqual([[true]]);
+		expect(await first('sqlite', 'SELECT TRUE')).toEqual([[1]]);
+	});
+
+	it('extractYear: each dialect form gives the same years', async () => {
+		const pg = only(
+			await engines.postgres.exec('SELECT EXTRACT(YEAR FROM ordered_on) FROM orders')
+		);
+		const lite = only(
+			await engines.sqlite.exec("SELECT CAST(strftime('%Y', ordered_on) AS INTEGER) FROM orders")
+		);
+		expect(compareResults(pg, lite, { ordered: true })).toBeNull();
+	});
+
+	it('stringAgg and fullJoin work as written', async () => {
+		expect((await engines.postgres.exec("SELECT STRING_AGG(name, ', ') FROM categories")).ok).toBe(
+			true
+		);
+		expect((await engines.sqlite.exec("SELECT GROUP_CONCAT(name, ', ') FROM categories")).ok).toBe(
+			true
+		);
+		const full =
+			'SELECT a.name, b.title FROM authors a FULL OUTER JOIN books b ON b.author_id = a.id';
+		for (const d of ['postgres', 'sqlite'] as const)
+			expect((await engines[d].exec(full)).ok).toBe(true);
+	});
+});

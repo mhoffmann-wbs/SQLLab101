@@ -70,9 +70,9 @@ Key rules:
   both real engines and asserts that every goal passes and at least one goal is open at the start.
 - WASM engines load only in the browser (worker), never during prerender.
 
-## Storyline (open: confirm)
+## Storyline ✅
 
-Proposal: a small online bookshop. Its tables are `customers`, `orders`, `order_items`, `books`, `authors`,
+A small online bookshop (`src/lib/sql/dataset/bookshop.ts`; its header comment lists the deliberate edge cases). Its tables are `customers`, `orders`, `order_items`, `books`, `authors`,
 `categories` and `employees` (`manager_id` for self-joins). The data is small enough to show whole tables in the
 visuals (about 8–20 rows per table) and includes deliberate NULLs, duplicates and edge cases for the NULL and JOIN
 chapters.
@@ -109,13 +109,23 @@ Each phase ends with a deployable state.
       TableView/StepPlayer version in Phase 2). Chapter tile art is a generic `TableArt` with per-chapter variants.
       Not copied yet: the remaining StatLab viz components (copy them when a module needs them).
 
-### Phase 1 – Engines, dataset, dialects
+### Phase 1 – Engines, dataset, dialects ✅ (2026-12-14)
 
-- [ ] Choose the SQLite build (sql.js vs wa-sqlite: it must run in the worker **and** in Node tests)
-- [ ] Engine worker + PGlite/SQLite adapters, lazy loading, reset to snapshot
-- [ ] Storyline dataset + per-dialect DDL/INSERT rendering; tests that both engines load it identically
-- [ ] Dialect feature table + DialectSwitch + persisted store
-- [ ] SqlPanel (CodeMirror, Run, results grid, errors, differs-badges); `compare.ts` with tests
+- [x] SQLite build: **sql.js** (sync API, runs in the worker and in Node unchanged). Engines in use:
+      PostgreSQL 19 (PGlite 0.6.3), SQLite 3.54 (sql.js 1.17)
+- [x] Engine worker + PGlite/SQLite adapters, lazy loading, reset to the full dataset
+      (chapter snapshots: build when a chapter needs a smaller database)
+- [x] Storyline dataset + per-dialect DDL/INSERT rendering; tests that both engines load it identically
+- [x] Dialect feature table + DialectSwitch + persisted store; tests that check the notes against both engines
+- [x] SqlPanel (CodeMirror, Run, results grid, errors, differs-badges, compare-dialects box); `compare.ts` with tests;
+      dev-only test bench at `/dev/sql`
+
+Learned in Phase 1 (use in the content):
+
+- PostgreSQL sorts NULL as the largest value, SQLite as the smallest (`nullOrder` feature): `ORDER BY price DESC`
+  puts "The Weather Book" first in PostgreSQL and last in SQLite. Good material for chapters 3 and 4.
+- NUMERIC prints as `14.90` in PostgreSQL and `14.9` in SQLite (same value, different display).
+- First run: PostgreSQL ≈ 1 s (≈ 3.5 MB gzipped download), SQLite ≈ 0.1 s (≈ 340 KB).
 
 ### Phase 2 – Teaching engine + chapters 1–3
 

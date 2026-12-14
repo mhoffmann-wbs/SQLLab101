@@ -59,6 +59,9 @@ const send = (method, params = {}) =>
 	});
 await send('Runtime.enable');
 await send('Page.enable');
+// The profile persists between runs; without this, a rebuilt site can be checked against stale CSS.
+await send('Network.enable');
+await send('Network.setCacheDisabled', { cacheDisabled: true });
 await send('Page.navigate', { url });
 await sleep(2000);
 if (script) {

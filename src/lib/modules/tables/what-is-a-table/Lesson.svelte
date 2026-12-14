@@ -1,10 +1,11 @@
 <!--
-	Phase 0 placeholder: a static `books` table. Pick "row" or "column" and hover/focus a cell to see
+	Phase 0 placeholder: the first rows of the `books` table. Pick "row" or "column" and hover/focus a cell to see
 	which row or column it belongs to. Replaced by the TableView/StepPlayer version in Phase 2.
 -->
 <script lang="ts">
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import { currentLang } from '#lib/i18n/index.ts';
+	import { bookshop } from '#lib/sql/dataset/index.ts';
 
 	const text = {
 		en: {
@@ -28,13 +29,12 @@
 	};
 	const s = $derived(text[currentLang()]);
 
-	const columns = ['id', 'title', 'author', 'year', 'price'];
-	const rows: (string | number)[][] = [
-		[1, 'The Silent Shore', 'Mara Quill', 2019, 14.9],
-		[2, 'Numbers in the Rain', 'Ivo Lenz', 2021, 22.5],
-		[3, 'A Map of Tea', 'Sana Ito', 2015, 9.99],
-		[4, 'Quiet Engines', 'Mara Quill', 2023, 18.0]
-	];
+	// The first rows of the real `books` table, so the SQL panel below shows the same data.
+	const books = bookshop.find((t) => t.name === 'books')!;
+	const keep = ['id', 'title', 'author_id', 'price'];
+	const idx = keep.map((name) => books.columns.findIndex((c) => c.name === name));
+	const columns = keep;
+	const rows = books.rows.slice(0, 5).map((r) => idx.map((i) => r[i]));
 
 	let mode = $state<'row' | 'column'>('row');
 	let active = $state<{ r: number; c: number } | null>(null);
@@ -104,7 +104,7 @@
 	}
 	table {
 		border-collapse: collapse;
-		font-family: var(--font-mono, ui-monospace, monospace);
+		font-family: var(--mono);
 		font-size: 0.92rem;
 	}
 	caption {

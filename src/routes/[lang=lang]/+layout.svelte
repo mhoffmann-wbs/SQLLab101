@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { langs, langNames, t } from '#lib/i18n/index.ts';
 	import { chapters } from '#lib/modules/chapters.ts';
 	import { modulesOf } from '#lib/modules/registry.ts';
 	import { chapterHref, homeHref, moduleHref, switchLangHref } from '#lib/paths.ts';
 	import ThemeToggle from '#lib/ui/ThemeToggle.svelte';
+	import DialectSwitch from '#lib/ui/DialectSwitch.svelte';
+	import { dialect } from '#lib/sql/dialect.svelte.ts';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -13,6 +16,7 @@
 	let menuOpen = $state(false);
 
 	afterNavigate(() => (menuOpen = false));
+	onMount(() => dialect.load());
 
 	const isCurrent = (href: string) => page.url.pathname === href;
 
@@ -52,6 +56,7 @@
 			</a>
 		{/each}
 	</nav>
+	<DialectSwitch label={t(lang, 'dialect.label')} />
 	<ThemeToggle label={t(lang, 'theme.toggle')} />
 </header>
 

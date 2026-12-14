@@ -29,6 +29,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.2.0",
 		"@types/d3": "^7.4.3",
 		"@types/node": "^24",
+		"@types/sql.js": "^1.16.1",
 		"axe-core": "^4.10.2",
 		"eslint": "^10.4.1",
 		"eslint-config-prettier": "^10.1.8",
@@ -45,6 +46,15 @@
 		"vitest": "^4.1.8"
 	},
 	"dependencies": {
-		"d3": "^7.9.2"
+		"@codemirror/commands": "^6.11.2",
+		"@codemirror/lang-sql": "^6.10.0",
+		"@codemirror/language": "^6.13.1",
+		"@codemirror/state": "^6.7.6",
+		"@codemirror/view": "^6.44.3",
+		"@electric-sql/pglite": "^0.6.3",
+		"@lezer/highlight": "^1.2.5",
+		"codemirror": "^6.0.2",
+		"d3": "^7.9.2",
+		"sql.js": "^1.17.0"
 	}
 }

@@ -48,6 +48,9 @@ const evaluate = async (expr) =>
 	(await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }))
 		.result?.result?.value;
 await send('Page.enable');
+// The profile persists between runs; without this, a rebuilt site can be checked against stale CSS.
+await send('Network.enable');
+await send('Network.setCacheDisabled', { cacheDisabled: true });
 const all = {};
 for (const p of paths) {
 	await send('Page.navigate', { url: base + p });

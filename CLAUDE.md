@@ -50,26 +50,33 @@ CI (`.github/workflows/deploy.yml`) runs check, lint, test and build. On `main` 
 
 ## Architecture
 
-Built so far (Phase 0): the StatLab shell (routes, i18n, theme, `ui/`, `viz/` basics, registry) and one placeholder
-module. Everything under `sql/`, `editor/`, `missions/` and the sandbox is **planned** (see PLAN.md); update this
-section as it gets built.
+Built so far: the StatLab shell, `sql/` engines, dataset and dialects, and `editor/SqlPanel`. **Planned** (see PLAN.md):
+`sql/teach/`, missions, sandbox. Update this section as they get built.
 
-- **`src/lib/sql/`** (planned): UI-free TypeScript.
-  - `engines/`: a common `Engine` interface over PGlite (PostgreSQL) and SQLite, running in one lazily created Web
-    Worker. The same adapters run in Node for tests.
-  - `dialects/`: the feature table (syntax per dialect + `{en,de}` note). MySQL has no engine. It is shown as
-    syntax plus notes and mapped to an equivalent that runs, and the UI must say that the equivalent ran.
+- **`src/lib/sql/`**: UI-free TypeScript (except `dialect.svelte.ts`). Types in `types.ts`.
+  - `engines/`: a common `Engine` interface (`exec` → one `StatementResult` per statement, SQL errors returned as
+    `ok: false`, never thrown) over PGlite (`pglite.ts`) and sql.js (`sqlite.ts`). In the browser they live in one
+    Web Worker (`engine.worker.ts`, created on the first `runSql`/`resetDatabase` call in `client.ts`; requests are
+    queued per engine, each engine loads the dataset on start). Tests use `node.ts` (`createNodeEngine`).
+    Normalisation: PostgreSQL dates stay ISO strings (custom parsers), bigint → number, NUMERIC stays a string;
+    SQLite column kinds are inferred from values. `vite.config.ts` excludes PGlite from dep optimisation.
+  - `dialects/`: `features.ts` (syntax per dialect + `{en,de}` note; claims are checked against both engines in
+    `engines.test.ts`, so add a check when you add a feature) and `snippet.ts`. Content passes SQL as a
+    `SqlSnippet`: a string, or `{ sql, postgres?, sqlite?, mysql?, features? }`. MySQL has no engine: it shows the
+    `mysql` text and runs the PostgreSQL text, and the UI says so.
   - `teach/`: the teaching engine (tokenizer → subset parser → step planner) that emits an intermediate table with row
     provenance per logical step (FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT).
     The visuals animate these steps.
-  - `dataset/`: the storyline schema and seed rows as data, rendered to DDL/INSERT per dialect, with chapter snapshots.
+  - `dataset/`: the bookshop schema and rows as data (`bookshop.ts`), rendered to DDL/INSERT per dialect
+    (`render.ts`). Components that draw tables import the rows from here, so visuals and the SQL panel always agree.
   - `compare.ts`: result-set comparison (order-sensitive only when the reference uses ORDER BY; normalises types/NULL).
 - **Invariants:**
   - The teaching engine is never the source of truth. Every visualised example query is tested on the teaching engine,
     PGlite and SQLite, and the results must match.
   - Every mission's reference solution is played in Vitest on both real engines. Each goal must pass, and at least one
     goal must be open at the start.
-  - The dialect is one global, persisted store.
+  - The dialect is one global store (`sql/dialect.svelte.ts`: `dialect.current`, `dialect.set()`), loaded from
+    localStorage in the `[lang]` layout and switched by `ui/DialectSwitch` in the header.
 - **Modules**: the StatLab pattern. A module is a folder `src/lib/modules/<chapter>/<slug>/` with `meta.ts`,
   `content.{en,de}.md`, `Lesson.svelte` (owns the state; local `{en,de}` strings) and `Art.svelte`. `registry.ts`
   discovers modules via `import.meta.glob`, so adding a module never touches routes. Shared UI strings go in
@@ -78,8 +85,11 @@ section as it gets built.
   uses `ui/TableArt.svelte` + the `art.css` vocabulary.
 - **Missions** (planned, `src/lib/missions/`): story, start snapshot, goals, progressive hints `{en,de}`, reference solution;
   progress in localStorage. **Sandbox**: full DB, schema browser, query history, reset.
-- **viz/ui/editor**: Svelte renders the SVG and d3 supplies only scales and shapes. Theme colours are CSS tokens from
-  `src/app.css`; never use raw hex in components. `SqlPanel` (CodeMirror 6) is the one place where SQL gets run.
+- **editor/**: `SqlPanel` (`<SqlPanel snippet={…} />` in content) is the one place where SQL gets run. CodeMirror is
+  set up in `codemirror.ts` and imported dynamically on mount; a `<pre>` shows the query until then (prerender).
+  The panel follows the dialect switch until you edit the query. `ResultGrid` renders one result set.
+- **viz/ui**: Svelte renders the SVG and d3 supplies only scales and shapes. Theme colours are CSS tokens from
+  `src/app.css`; never use raw hex in components.
 
 ## Verifying UI changes
 
@@ -92,7 +102,9 @@ Run `npm run dev` (or build + `vite preview`), then use the headless-Chrome help
   (with a `BASE_PATH=/SQLLab101` build in `vite preview`): axe-core audit of all pages. Run it for `light` and `dark`
   and keep it at zero violations. In zsh an unquoted `$(…)` list is not word-split, hence `xargs`.
 
-Check both languages, both themes, a narrow width (`W=500`) and both runnable dialects.
+Check both languages, both themes, a narrow width (`W=500`) and every dialect. `/dev/sql` (dev server only) has SQL
+panels for every case: same/different per dialect, DML, several statements, an error. To switch the dialect in a
+script, set the header `select`'s value and dispatch a `change` event. Don't reload the page: that ends the script.
 
 ## Subagents
 

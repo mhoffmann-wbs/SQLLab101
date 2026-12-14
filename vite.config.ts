@@ -18,6 +18,9 @@ export default defineConfig({
 			extensions: ['.svelte', '.svx', '.md']
 		})
 	],
+	// PGlite ships its own wasm + data files; pre-bundling would break their URLs.
+	optimizeDeps: { exclude: ['@electric-sql/pglite'], include: ['sql.js'] },
+	worker: { format: 'es' },
 	test: {
 		expect: { requireAssertions: true },
 		projects: [
