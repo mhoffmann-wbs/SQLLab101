@@ -37,6 +37,22 @@
 				pathLength="1"
 			/>
 		{/each}
+	{:else if chapter === 'subqueries'}
+		<!-- an inner query hands one value to the outer table -->
+		<TableArt x={20} cols={3} rows={5} cellW={30} pickRows={[1, 3]} dropRows={[0, 2, 4]} />
+		<rect class="guide" x="138" y="22" width="84" height="64" rx="6" />
+		<TableArt x={150} y={30} cols={2} rows={2} cellW={26} tone="c2" />
+		<path class="line draw" d="M136,54H120" pathLength="1" />
+	{:else if chapter === 'set-operations'}
+		<!-- two results stacked into one -->
+		<TableArt x={20} y={12} cols={2} rows={2} cellW={34} />
+		<TableArt x={20} y={66} cols={2} rows={2} cellW={34} tone="c2" />
+		<path class="line draw" d="M96,38L140,60M96,92L140,60" pathLength="1" />
+		<TableArt x={146} y={18} cols={2} rows={4} cellW={34} tone="c3" />
+	{:else if chapter === 'window-functions'}
+		<!-- a frame slides over the rows; every row stays -->
+		<TableArt x={40} cols={4} rows={5} cellW={36} pickCols={[3]} />
+		<rect class="guide move" style="--y1: 34px" x="34" y="26" width="168" height="37" rx="4" />
 	{:else}
 		<TableArt />
 	{/if}

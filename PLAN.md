@@ -188,7 +188,8 @@ Learned in Phases 1–2 (use in the content):
       to right), INTERSECT/EXCEPT ALL (not in SQLite), UNION type check (PostgreSQL), MySQL's derived-table
       alias and LIMIT-in-IN. Features `scalarSubqueryRows`, `derivedAlias`, `inSubqueryLimit`,
       `setOpPrecedence`, `setOpAll`, `unionTypes`.
-- [ ] Chapter 8, 4 modules: subqueries/{scalar-subqueries, in-exists, correlated, ctes}; 2 missions
+- [x] Chapter 8, 4 modules: subqueries/{scalar-subqueries, in-subqueries, correlated-exists, with-ctes};
+      missions `subqueries-price-review`, `subqueries-regulars`. Chapter tile art for chapters 8–10.
 - [ ] Chapter 9, 3 modules: set-operations/{union, intersect-except, combining-results}; 2 missions
 - [ ] Teaching engine for chapter 10: window functions (window step between HAVING and SELECT)
 - [ ] Chapter 10, 4 modules: window-functions/{over-partition, ranking, running-totals, lag-lead}; 2 missions
@@ -203,3 +204,6 @@ _(Ideas for second/third examples inside existing modules go here.)_
 - `null/is-null`: books without a category (`category_id IS NULL`), the owner without a manager.
 - `null/coalesce`: `COALESCE(price, 0) * stock` as its own step-through; NULL in `||` as a StepPlayer
   (needs a per-dialect StepPlayer query, since `||` is OR in MySQL).
+- `subqueries/with-ctes`: a CTE used twice (per_customer joined and in a MAX subquery); WITH RECURSIVE
+  (needs teaching-engine support).
+- `subqueries/correlated-exists`: the most expensive book per category as its own step-through.
