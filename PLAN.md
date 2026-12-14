@@ -190,7 +190,8 @@ Learned in Phases 1–2 (use in the content):
       `setOpPrecedence`, `setOpAll`, `unionTypes`.
 - [x] Chapter 8, 4 modules: subqueries/{scalar-subqueries, in-subqueries, correlated-exists, with-ctes};
       missions `subqueries-price-review`, `subqueries-regulars`. Chapter tile art for chapters 8–10.
-- [ ] Chapter 9, 3 modules: set-operations/{union, intersect-except, combining-results}; 2 missions
+- [x] Chapter 9, 3 modules: set-operations/{union, intersect-except, combining-results}; missions
+      `set-operations-reading-night`, `set-operations-seasons`
 - [ ] Teaching engine for chapter 10: window functions (window step between HAVING and SELECT)
 - [ ] Chapter 10, 4 modules: window-functions/{over-partition, ranking, running-totals, lag-lead}; 2 missions
 

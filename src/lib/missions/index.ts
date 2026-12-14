@@ -6,6 +6,7 @@ import functions from './functions.ts';
 import joins from './joins.ts';
 import nullMissions from './null.ts';
 import select from './select.ts';
+import setOperations from './set-operations.ts';
 import subqueries from './subqueries.ts';
 import tables from './tables.ts';
 import type { Mission } from './types.ts';
@@ -20,7 +21,8 @@ const all = [
 	...functions,
 	...aggregation,
 	...joins,
-	...subqueries
+	...subqueries,
+	...setOperations
 ];
 
 export const missions: Mission[] = chapters.flatMap((c) => all.filter((m) => m.chapter === c.id));
