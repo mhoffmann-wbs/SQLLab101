@@ -4,8 +4,13 @@ import type {
 	AggName,
 	BinaryOp,
 	CastType,
+	AlterAction,
+	AlterTableStmt,
+	ColumnSpec,
+	CreateTableStmt,
 	Cte,
 	DeleteStmt,
+	DropTableStmt,
 	Expr,
 	FrameBound,
 	InsertStmt,
@@ -13,6 +18,7 @@ import type {
 	JoinType,
 	OrderItem,
 	Query,
+	ReferenceSpec,
 	SelectItem,
 	SelectStmt,
 	SetItem,
@@ -24,16 +30,18 @@ import type {
 	UpdateStmt,
 	WindowSpec
 } from './ast.ts';
-import { isDml } from './ast.ts';
 import { TeachError, tokenize, type Token } from './lexer.ts';
 
 /** Clauses that are valid SQL but come in later chapters. */
 const LATER: Record<string, string> = {
 	RECURSIVE: 'recursive queries',
 	LATERAL: 'LATERAL',
-	CREATE: 'CREATE',
-	DROP: 'DROP',
-	ALTER: 'ALTER'
+	TRUNCATE: 'TRUNCATE',
+	VIEW: 'views',
+	INDEX: 'indexes',
+	BEGIN: 'transactions',
+	COMMIT: 'transactions',
+	ROLLBACK: 'transactions'
 };
 
 const RESERVED = new Set([
@@ -95,6 +103,17 @@ const RESERVED = new Set([
 	'SET',
 	'DELETE',
 	'RETURNING',
+	'CREATE',
+	'TABLE',
+	'DROP',
+	'ALTER',
+	'PRIMARY',
+	'REFERENCES',
+	'FOREIGN',
+	'CHECK',
+	'DEFAULT',
+	'UNIQUE',
+	'CONSTRAINT',
 	...Object.keys(LATER)
 ]);
 
@@ -124,7 +143,7 @@ const TYPES: Record<string, CastType['base']> = {
 /** Parses one query (the SELECT chapters). */
 export function parse(sql: string): Query {
 	const s = parseStatement(sql);
-	if (isDml(s)) {
+	if ('kind' in s) {
 		throw new TeachError('Expected a query (SELECT) here', 'syntax', 0);
 	}
 	return s;
@@ -940,17 +959,293 @@ export function parseStatement(sql: string): Statement {
 		};
 	}
 
+	// --- CREATE / ALTER / DROP TABLE ---
+	/** [CONSTRAINT name]: names are allowed and ignored. */
+	function constraintName() {
+		if (isWord('CONSTRAINT')) {
+			next();
+			name();
+		}
+	}
+	function nameList(): string[] {
+		expectOp('(');
+		const list = [name()];
+		while (isOp(',')) {
+			next();
+			list.push(name());
+		}
+		expectOp(')');
+		return list;
+	}
+	function check(): { expr: Expr; text: string } {
+		next();
+		expectOp('(');
+		const start = peek().start;
+		const e = expr();
+		const text = sql.slice(start, lastEnd()).trim();
+		expectOp(')');
+		return { expr: e, text };
+	}
+	function references(): ReferenceSpec {
+		next();
+		const ref: ReferenceSpec = { table: name() };
+		if (isOp('(')) {
+			const cols = nameList();
+			if (cols.length > 1)
+				unsupported("The visualiser can't show foreign keys over several columns");
+			ref.column = cols[0];
+		}
+		while (isWord('ON')) {
+			next();
+			if (isWord('UPDATE')) unsupported("The visualiser can't show ON UPDATE yet");
+			expectWord('DELETE');
+			if (isWord('CASCADE')) {
+				next();
+				ref.onDelete = 'cascade';
+			} else if (isWord('SET')) {
+				next();
+				if (isWord('DEFAULT')) unsupported("The visualiser can't show ON DELETE SET DEFAULT");
+				expectWord('NULL');
+				ref.onDelete = 'set null';
+			} else if (isWord('RESTRICT')) next();
+			else if (isWord('NO')) {
+				next();
+				expectWord('ACTION');
+			} else fail('Expected CASCADE, SET NULL, RESTRICT or NO ACTION here');
+		}
+		return ref;
+	}
+	function columnSpec(): ColumnSpec {
+		const start = peek().start;
+		const colName = name();
+		const typeTok = peek();
+		if (typeTok.type !== 'word') fail(`Expected a type for the column ${colName}`);
+		let typeName = next().value;
+		if (typeName === 'DOUBLE' && isWord('PRECISION')) next();
+		if (typeName === 'CHARACTER' && isWord('VARYING')) {
+			next();
+			typeName = 'VARCHAR';
+		}
+		const args: number[] = [];
+		if (isOp('(')) {
+			next();
+			args.push(wholeNumber(typeName));
+			while (isOp(',')) {
+				next();
+				args.push(wholeNumber(typeName));
+			}
+			expectOp(')');
+		}
+		const declared = sql.slice(typeTok.start, lastEnd()).toUpperCase();
+		const col: ColumnSpec = {
+			name: colName,
+			declared,
+			typeName,
+			args,
+			notNull: false,
+			primaryKey: false,
+			unique: false,
+			span: { start, end: start }
+		};
+		for (;;) {
+			constraintName();
+			if (isWord('NOT')) {
+				next();
+				expectWord('NULL');
+				col.notNull = true;
+			} else if (isWord('NULL')) next();
+			else if (isWord('PRIMARY')) {
+				next();
+				expectWord('KEY');
+				col.primaryKey = true;
+				if (isWord('AUTOINCREMENT')) {
+					next();
+					col.auto = 'autoincrement';
+				}
+			} else if (isWord('UNIQUE')) {
+				next();
+				col.unique = true;
+			} else if (isWord('DEFAULT')) {
+				next();
+				col.default = unary();
+			} else if (isWord('CHECK')) col.check = check();
+			else if (isWord('REFERENCES')) col.references = references();
+			else if (isWord('AUTO_INCREMENT')) {
+				next();
+				col.auto = 'autoIncrement';
+			} else if (isWord('AUTOINCREMENT')) {
+				next();
+				col.auto = 'autoincrement';
+			} else if (isWord('GENERATED')) {
+				next();
+				let always = false;
+				if (isWord('ALWAYS')) {
+					next();
+					always = true;
+				} else {
+					expectWord('BY');
+					expectWord('DEFAULT');
+				}
+				expectWord('AS');
+				expectWord('IDENTITY');
+				col.auto = always ? 'identityAlways' : 'identity';
+			} else break;
+		}
+		col.span.end = lastEnd();
+		return col;
+	}
+	function createTable(): CreateTableStmt {
+		const start = next().start;
+		if (
+			isWord('TEMP') ||
+			isWord('TEMPORARY') ||
+			isWord('VIEW') ||
+			isWord('INDEX') ||
+			isWord('UNIQUE')
+		)
+			unsupported(`The visualiser can't show CREATE ${peek().value} yet`);
+		expectWord('TABLE');
+		let ifNotExists = false;
+		if (isWord('IF')) {
+			next();
+			expectWord('NOT');
+			expectWord('EXISTS');
+			ifNotExists = true;
+		}
+		const table = name();
+		const createSpan = { start, end: lastEnd() };
+		if (isWord('AS')) unsupported("The visualiser can't show CREATE TABLE … AS SELECT yet");
+		const bodyStart = expectOp('(').start;
+		const stmt: CreateTableStmt = {
+			kind: 'create',
+			table,
+			ifNotExists,
+			columns: [],
+			uniques: [],
+			foreignKeys: [],
+			checks: [],
+			spans: { create: createSpan, body: createSpan }
+		};
+		do {
+			if (
+				stmt.columns.length ||
+				stmt.primaryKey ||
+				stmt.uniques.length ||
+				stmt.checks.length ||
+				stmt.foreignKeys.length
+			)
+				next();
+			constraintName();
+			if (isWord('PRIMARY')) {
+				next();
+				expectWord('KEY');
+				if (stmt.primaryKey) fail('Only one PRIMARY KEY per table');
+				stmt.primaryKey = nameList();
+			} else if (isWord('UNIQUE')) {
+				next();
+				stmt.uniques.push(nameList());
+			} else if (isWord('CHECK')) stmt.checks.push(check());
+			else if (isWord('FOREIGN')) {
+				next();
+				expectWord('KEY');
+				const columns = nameList();
+				if (columns.length > 1)
+					unsupported("The visualiser can't show foreign keys over several columns");
+				if (!isWord('REFERENCES')) fail('Expected REFERENCES here');
+				stmt.foreignKeys.push({ columns, ...references() });
+			} else stmt.columns.push(columnSpec());
+		} while (isOp(','));
+		expectOp(')');
+		stmt.spans.body = { start: bodyStart, end: lastEnd() };
+		if (peek().type === 'word' && !isOp(';')) {
+			if (isWord('STRICT') || isWord('WITHOUT') || isWord('ENGINE'))
+				unsupported(`The visualiser can't show table options (${peek().value}) yet`);
+		}
+		return stmt;
+	}
+	function dropTable(): DropTableStmt {
+		const start = next().start;
+		if (!isWord('TABLE')) unsupported(`The visualiser can't show DROP ${peek().value} yet`);
+		next();
+		let ifExists = false;
+		if (isWord('IF')) {
+			next();
+			expectWord('EXISTS');
+			ifExists = true;
+		}
+		const table = name();
+		if (isOp(',')) unsupported('The visualiser drops one table at a time');
+		if (isWord('CASCADE')) unsupported("The visualiser can't show DROP TABLE … CASCADE yet");
+		return { kind: 'drop', table, ifExists, spans: { drop: { start, end: lastEnd() } } };
+	}
+	function alterTable(): AlterTableStmt {
+		const start = next().start;
+		expectWord('TABLE');
+		const table = name();
+		const alter = { start, end: lastEnd() };
+		const aStart = peek().start;
+		let action: AlterAction;
+		if (isWord('ADD')) {
+			next();
+			if (
+				isWord('CONSTRAINT') ||
+				isWord('PRIMARY') ||
+				isWord('UNIQUE') ||
+				isWord('CHECK') ||
+				isWord('FOREIGN')
+			)
+				unsupported("The visualiser can't show ADD CONSTRAINT yet");
+			if (isWord('COLUMN')) next();
+			action = { kind: 'addColumn', column: columnSpec() };
+		} else if (isWord('DROP')) {
+			next();
+			if (isWord('CONSTRAINT')) unsupported("The visualiser can't show DROP CONSTRAINT yet");
+			if (isWord('COLUMN')) next();
+			action = { kind: 'dropColumn', column: name() };
+		} else if (isWord('RENAME')) {
+			next();
+			if (isWord('TO')) {
+				next();
+				action = { kind: 'renameTable', to: name() };
+			} else {
+				if (isWord('COLUMN')) next();
+				const from = name();
+				expectWord('TO');
+				action = { kind: 'renameColumn', from, to: name() };
+			}
+		} else if (isWord('ALTER') || isWord('MODIFY') || isWord('CHANGE')) {
+			return unsupported("The visualiser can't show changing a column's type yet");
+		} else return fail('Expected ADD, DROP or RENAME here');
+		if (isOp(',')) unsupported('The visualiser shows one change per ALTER TABLE');
+		return {
+			kind: 'alter',
+			table,
+			action,
+			spans: { alter, action: { start: aStart, end: lastEnd() } }
+		};
+	}
+
 	const result: Statement = isWord('INSERT')
 		? insert()
 		: isWord('UPDATE')
 			? update()
 			: isWord('DELETE')
 				? del()
-				: query();
+				: isWord('CREATE')
+					? createTable()
+					: isWord('DROP')
+						? dropTable()
+						: isWord('ALTER')
+							? alterTable()
+							: query();
 	if (isOp(';')) next();
 	if (peek().type !== 'eof') {
 		if (peek().type === 'word' && LATER[peek().value]) later(peek());
-		if (['SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE'].some((w) => isWord(w))) {
+		if (
+			['SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER'].some((w) =>
+				isWord(w)
+			)
+		) {
 			unsupported('The visualiser shows one statement at a time');
 		}
 		fail(`Unexpected “${peek().raw}”`);

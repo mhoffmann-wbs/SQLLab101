@@ -1,9 +1,9 @@
 // INSERT / UPDATE / DELETE in the teaching engine. UPDATE and DELETE find their rows with the SELECT
 // machinery (a SELECT * … WHERE … over the target table, so subqueries, verdicts and errors work as
 // in a query), then one more step shows the table after the change. The new values are stored as the
-// column's type says, and the table's constraints (NOT NULL, primary key, UNIQUE, foreign keys) are
-// checked with each dialect's error message.
-import type { ColumnDef, TableDef } from '../dataset/types.ts';
+// column's type says, and the table's constraints (NOT NULL, primary key, UNIQUE, CHECK, foreign keys
+// with ON DELETE CASCADE / SET NULL) are checked with each dialect's error message.
+import { scaleOf, type ColumnDef, type TableDef } from '../dataset/types.ts';
 import type { Cell, Dialect } from '../types.ts';
 import {
 	aggregatesIn,
@@ -17,7 +17,8 @@ import {
 	type TableRef,
 	type UpdateStmt
 } from './ast.ts';
-import { roundExact, type ColInfo } from './evaluate.ts';
+import { evaluate, roundExact, truth, type ColInfo } from './evaluate.ts';
+import { parse } from './parser.ts';
 import {
 	KIND,
 	fail,
@@ -37,36 +38,59 @@ export interface DmlResult {
 	result: StepTable;
 	/** Rows inserted, updated or deleted, as PostgreSQL and SQLite count them. */
 	affected: number;
+	/** Every table after the change (ON DELETE CASCADE / SET NULL change other tables too). */
+	tables: TableDef[];
 }
 
-const tableMissing = (name: string, dialect: Dialect): string =>
+export const tableMissing = (name: string, dialect: Dialect): string =>
 	dialect === 'postgres'
 		? `relation "${name}" does not exist`
 		: dialect === 'sqlite'
 			? `no such table: ${name}`
 			: `Table '${name}' doesn't exist`;
 
-const columnMissing = (table: string, column: string, dialect: Dialect): string =>
+export const columnMissing = (table: string, column: string, dialect: Dialect): string =>
 	dialect === 'postgres'
 		? `column "${column}" of relation "${table}" does not exist`
 		: dialect === 'sqlite'
 			? `table ${table} has no column named ${column}`
 			: `Unknown column '${column}' in 'field list'`;
 
-function tableColumns(table: TableDef, dialect: Dialect, targets: string[] = []): StepColumn[] {
+export function tableColumns(
+	table: TableDef,
+	dialect: Dialect,
+	targets: string[] = []
+): StepColumn[] {
 	return table.columns.map((c) => ({
 		name: c.name,
 		kind: KIND[c.type],
-		decimals: c.type === 'decimal' && dialect !== 'sqlite' ? 2 : undefined,
+		decimals: dialect !== 'sqlite' ? scaleOf(c) : undefined,
 		target: targets.includes(c.name) || undefined
 	}));
 }
 
-/** SQLite: an INTEGER PRIMARY KEY of one column is the rowid and numbers new rows itself. */
-function isRowid(table: TableDef, dialect: Dialect): string | undefined {
-	if (dialect !== 'sqlite' || table.primaryKey.length !== 1) return undefined;
+/**
+ * SQLite: a one-column primary key declared exactly INTEGER is the rowid and numbers new rows
+ * itself (INT PRIMARY KEY is not).
+ */
+function isRowid(table: TableDef, dialect: Dialect): boolean {
+	if (dialect !== 'sqlite' || table.primaryKey.length !== 1) return false;
 	const col = table.columns.find((c) => c.name === table.primaryKey[0]);
-	return col?.type === 'int' ? col.name : undefined;
+	return col?.type === 'int' && (col.declared ?? 'INTEGER') === 'INTEGER';
+}
+
+/** Columns a new row gets a number for when they are left out (or NULL, outside PostgreSQL). */
+function autoColumns(table: TableDef, dialect: Dialect): number[] {
+	return table.columns.flatMap((c, i) =>
+		c.auto || (isRowid(table, dialect) && c.name === table.primaryKey[0]) ? [i] : []
+	);
+}
+
+/** Does the column reject NULL? Primary keys do; in SQLite only the dataset's (they are rowids). */
+function rejectsNull(table: TableDef, c: ColumnDef, dialect: Dialect): boolean {
+	if (c.notNull) return true;
+	if (!table.primaryKey.includes(c.name)) return false;
+	return dialect !== 'sqlite' || c.declared === undefined;
 }
 
 const isNumeric = (s: string) => /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/.test(s);
@@ -106,15 +130,44 @@ function assign(
 				);
 			}
 			if (dialect === 'sqlite') return n; // affinity: whole numbers become integers, others stay real
-			return col.type === 'int' ? roundExact(n, 0) : roundExact(n, 2);
+			const scale = col.type === 'int' ? 0 : scaleOf(col);
+			const r = scale === undefined ? n : roundExact(n, scale);
+			// NUMERIC(p, s): at most p - s digits before the point
+			const p = col.precision;
+			if (p !== undefined && Math.abs(r) >= 10 ** (p - (scale ?? 0)))
+				reject(
+					'numeric field overflow',
+					`Out of range value for column '${col.name}' at row ${row}`
+				);
+			return r;
 		}
 		case 'text': {
-			if (typeof value === 'string') return value;
-			if (typeof value === 'boolean')
-				return dialect === 'postgres' ? String(value) : value ? '1' : '0';
-			if (dialect !== 'sqlite' && info.type === 'decimal' && info.scale !== undefined)
-				return value.toFixed(info.scale);
-			return String(value);
+			let text: string;
+			if (typeof value === 'string') text = value;
+			else if (typeof value === 'boolean')
+				text = dialect === 'postgres' ? String(value) : value ? '1' : '0';
+			else if (dialect !== 'sqlite' && info.type === 'decimal' && info.scale !== undefined)
+				text = value.toFixed(info.scale);
+			else text = String(value);
+			const fixed = col.declared?.startsWith('CHAR') ?? false;
+			if (dialect !== 'sqlite' && col.length !== undefined && [...text].length > col.length) {
+				reject(
+					`value too long for type character${fixed ? '' : ' varying'}(${col.length})`,
+					`Data too long for column '${col.name}' at row ${row}`
+				);
+			}
+			// CHAR(n) pads with spaces in PostgreSQL (its LENGTH() ignores them; the visualiser doesn't)
+			if (dialect === 'postgres' && fixed) text = text.padEnd(col.length ?? 1);
+			return text;
+		}
+		case 'bool': {
+			if (dialect !== 'postgres') return typeof value === 'boolean' ? Number(value) : value;
+			if (typeof value === 'boolean') return value;
+			if (typeof value === 'number') return fail(typeError('boolean'));
+			const v = value.trim().toLowerCase();
+			if (['t', 'true', 'y', 'yes', 'on', '1'].includes(v)) return true;
+			if (['f', 'false', 'n', 'no', 'off', '0'].includes(v)) return false;
+			return fail(`invalid input syntax for type boolean: "${value}"`);
 		}
 		case 'date': {
 			if (dialect === 'sqlite') return value;
@@ -137,22 +190,56 @@ function assign(
 	}
 }
 
+/** The CHECK constraints of a table: the expression's text and each dialect's constraint name. */
+function checksOf(table: TableDef): { text: string; pg: string; mysql: string }[] {
+	const list = table.columns
+		.filter((c) => c.check)
+		.map((c) => ({ text: c.check!, pg: `${table.name}_${c.name}_check` }));
+	(table.checks ?? []).forEach((text, i) =>
+		list.push({ text, pg: `${table.name}_check${i ? i : ''}` })
+	);
+	return list.map((c, i) => ({ ...c, mysql: `${table.name}_chk_${i + 1}` }));
+}
+
+/** TRUE, FALSE or NULL for a CHECK expression on one row of the table. */
+function checkRow(text: string, table: TableDef, row: Cell[], dialect: Dialect): boolean | null {
+	const item = parse(`SELECT ${text}`).selects[0].items[0];
+	if (item.kind !== 'expr') return true;
+	return truth(
+		evaluate(item.expr, {
+			dialect,
+			lookup: (t, name) => {
+				const i = table.columns.findIndex((c) => c.name === name);
+				if (i < 0 || (t !== undefined && t !== table.name))
+					fail(
+						dialect === 'postgres'
+							? `column "${name}" does not exist`
+							: dialect === 'sqlite'
+								? `no such column: ${name}`
+								: `Unknown column '${name}' in 'check constraint'`
+					);
+				const c = table.columns[i];
+				return { value: row[i], type: c.type, scale: scaleOf(c) };
+			}
+		})
+	);
+}
+
 /** The first constraint the new state breaks, as each dialect reports it. */
-function checkConstraints(
+export function checkConstraints(
 	table: TableDef,
 	rows: Cell[][],
 	touched: Set<number>,
-	env: Env,
+	tables: TableDef[],
+	dialect: Dialect,
 	kind: DmlStmt['kind']
 ) {
-	const { dialect, tables } = env;
 	const name = table.name;
 	const idx = (c: string) => table.columns.findIndex((x) => x.name === c);
 	// NOT NULL (primary key columns too)
 	for (const i of touched) {
 		for (const [ci, c] of table.columns.entries()) {
-			if (rows[i][ci] !== null) continue;
-			if (!c.notNull && !table.primaryKey.includes(c.name)) continue;
+			if (rows[i][ci] !== null || !rejectsNull(table, c, dialect)) continue;
 			fail(
 				dialect === 'postgres'
 					? `null value in column "${c.name}" of relation "${name}" violates not-null constraint`
@@ -164,10 +251,17 @@ function checkConstraints(
 	}
 	// primary key and UNIQUE
 	const keys: { cols: string[]; pg: string; mysql: string }[] = [
-		{ cols: table.primaryKey, pg: `${name}_pkey`, mysql: 'PRIMARY' },
+		...(table.primaryKey.length
+			? [{ cols: table.primaryKey, pg: `${name}_pkey`, mysql: 'PRIMARY' }]
+			: []),
 		...table.columns
 			.filter((c) => c.unique)
-			.map((c) => ({ cols: [c.name], pg: `${name}_${c.name}_key`, mysql: c.name }))
+			.map((c) => ({ cols: [c.name], pg: `${name}_${c.name}_key`, mysql: c.name })),
+		...(table.uniques ?? []).map((cols) => ({
+			cols,
+			pg: `${name}_${cols.join('_')}_key`,
+			mysql: cols[0]
+		}))
 	];
 	for (const key of keys) {
 		const at = key.cols.map(idx);
@@ -188,14 +282,30 @@ function checkConstraints(
 			seen.set(k, i);
 		}
 	}
+	// CHECK: FALSE fails, TRUE and NULL pass
+	for (const c of checksOf(table)) {
+		for (const i of touched) {
+			if (checkRow(c.text, table, rows[i], dialect) !== false) continue;
+			fail(
+				dialect === 'postgres'
+					? `new row for relation "${name}" violates check constraint "${c.pg}"`
+					: dialect === 'sqlite'
+						? `CHECK constraint failed: ${c.text}`
+						: `Check constraint '${c.mysql}' is violated.`
+			);
+		}
+	}
 	// foreign keys of this table: every value must exist in the parent
 	const stateOf = (t: string) => (t === name ? rows : tables.find((x) => x.name === t)?.rows);
 	for (const [ci, c] of table.columns.entries()) {
 		if (!c.references || kind === 'delete') continue;
 		const [pt, pc] = c.references.split('.');
-		const parent = tables.find((x) => x.name === pt);
+		const parent = pt === name ? table : tables.find((x) => x.name === pt);
 		const parentRows = stateOf(pt);
-		if (!parent || !parentRows) continue;
+		if (!parent || !parentRows) {
+			if (dialect === 'sqlite') fail(`no such table: main.${pt}`);
+			continue;
+		}
 		const pi = parent.columns.findIndex((x) => x.name === pc);
 		const present = new Set(parentRows.map((r) => groupKey([r[pi]], dialect)));
 		for (const i of touched) {
@@ -341,7 +451,7 @@ function update(stmt: UpdateStmt, env: Env): DmlResult {
 		changed.set(r.id, before);
 		if (groupKey(after, 'postgres') === groupKey(before, 'postgres')) unchanged++;
 	}
-	checkConstraints(table, rows, new Set(changed.keys()), env, 'update');
+	checkConstraints(table, rows, new Set(changed.keys()), env.tables, dialect, 'update');
 
 	const columns = tableColumns(
 		table,
@@ -370,8 +480,58 @@ function update(stmt: UpdateStmt, env: Env): DmlResult {
 			}
 		],
 		result,
-		affected: changed.size
+		affected: changed.size,
+		tables: env.tables.map((t) => (t === table ? { ...t, rows } : t))
 	};
+}
+
+/**
+ * ON DELETE CASCADE / SET NULL: removes or clears the rows of other tables (and of the table itself)
+ * that pointed to deleted rows, until nothing changes. Returns the new rows per table and, per
+ * table, which row ids went and which got NULL.
+ */
+function cascade(
+	tables: TableDef[],
+	start: TableDef,
+	gone: Set<number>,
+	dialect: Dialect
+): {
+	rows: Map<string, Cell[][]>;
+	gone: Map<string, Set<number>>;
+	nulled: Map<string, Set<number>>;
+} {
+	const rows = new Map(tables.map((t) => [t.name, t.rows.map((r) => [...r])]));
+	const goneBy = new Map<string, Set<number>>([[start.name, new Set(gone)]]);
+	const nulled = new Map<string, Set<number>>();
+	const alive = (t: string) => {
+		const g = goneBy.get(t);
+		return (rows.get(t) ?? []).flatMap((r, i) => (g?.has(i) ? [] : [r]));
+	};
+	for (let changed = true; changed;) {
+		changed = false;
+		for (const child of tables) {
+			for (const [ci, c] of child.columns.entries()) {
+				if (!c.references || !c.onDelete) continue;
+				const [pt, pc] = c.references.split('.');
+				const parent = tables.find((t) => t.name === pt);
+				if (!parent) continue;
+				const pi = parent.columns.findIndex((x) => x.name === pc);
+				const present = new Set(alive(pt).map((r) => groupKey([r[pi]], dialect)));
+				const g = goneBy.get(child.name) ?? new Set<number>();
+				rows.get(child.name)!.forEach((r, i) => {
+					if (g.has(i) || r[ci] === null || present.has(groupKey([r[ci]], dialect))) return;
+					changed = true;
+					if (c.onDelete === 'cascade') g.add(i);
+					else {
+						r[ci] = null;
+						nulled.set(child.name, (nulled.get(child.name) ?? new Set()).add(i));
+					}
+				});
+				goneBy.set(child.name, g);
+			}
+		}
+	}
+	return { rows, gone: goneBy, nulled };
 }
 
 function del(stmt: DeleteStmt, env: Env): DmlResult {
@@ -384,38 +544,94 @@ function del(stmt: DeleteStmt, env: Env): DmlResult {
 		[]
 	);
 	const found = runSelect(sel, env, { depth: 0, ctes: new Map() });
-	const gone = new Set(found.result.table.rows.map((r) => r.id));
-	const rest = table.rows.flatMap((cells, id) => (gone.has(id) ? [] : [{ id, cells }]));
-	checkConstraints(
+	const effect = cascade(
+		env.tables,
 		table,
-		rest.map((r) => r.cells),
-		new Set(),
-		env,
-		'delete'
+		new Set(found.result.table.rows.map((r) => r.id)),
+		dialect
 	);
+	const gone = effect.gone.get(table.name)!;
+	// The tables after the delete; the check then refuses what no ON DELETE action took care of.
+	const after = env.tables.map((t) => {
+		const g = effect.gone.get(t.name);
+		const r = effect.rows.get(t.name)!;
+		return { ...t, rows: r.filter((_, i) => !g?.has(i)) };
+	});
+	for (const t of after) {
+		const touched = new Set<number>();
+		if (effect.nulled.has(t.name)) {
+			const g = effect.gone.get(t.name);
+			let k = 0;
+			effect.rows.get(t.name)!.forEach((_, i) => {
+				if (g?.has(i)) return;
+				if (effect.nulled.get(t.name)!.has(i)) touched.add(k);
+				k++;
+			});
+		}
+		if (t.name === table.name || touched.size || effect.gone.get(t.name)?.size)
+			checkConstraints(t, t.rows, touched, after, dialect, 'delete');
+	}
 	const columns = tableColumns(table, dialect);
+	const rest = table.rows.flatMap((_, id) =>
+		gone.has(id) ? [] : [{ id, cells: effect.rows.get(table.name)![id] }]
+	);
 	const result: StepTable = { columns, rows: rest };
-	return {
-		steps: [
-			...finderSteps(found.steps, 'delete'),
-			{
-				kind: 'delete',
-				span: stmt.spans.delete,
-				view: {
-					columns,
-					rows: table.rows.map((cells, id) =>
-						gone.has(id) ? { id, cells, state: 'dropped' } : { id, cells }
-					)
-				},
-				out: result,
-				depth: 0,
-				dml: 'delete',
-				affected: gone.size
-			}
-		],
-		result,
-		affected: gone.size
-	};
+	const steps: Step[] = [
+		...finderSteps(found.steps, 'delete'),
+		{
+			kind: 'delete',
+			span: stmt.spans.delete,
+			view: {
+				columns,
+				rows: table.rows.map((cells, id) =>
+					gone.has(id) && !found.result.table.rows.some((r) => r.id === id)
+						? { id, cells, state: 'dropped', cascaded: true }
+						: gone.has(id)
+							? { id, cells, state: 'dropped' }
+							: { id, cells }
+				)
+			},
+			out: result,
+			depth: 0,
+			dml: 'delete',
+			affected: found.result.table.rows.length
+		}
+	];
+	// One step per other table that ON DELETE changed.
+	for (const t of env.tables) {
+		if (t.name === table.name) continue;
+		const g = effect.gone.get(t.name);
+		const n = effect.nulled.get(t.name);
+		if (!g?.size && !n?.size) continue;
+		const cols = tableColumns(
+			t,
+			dialect,
+			n?.size ? t.columns.filter((c) => c.onDelete === 'set null').map((c) => c.name) : []
+		);
+		steps.push({
+			kind: 'cascade',
+			view: {
+				columns: cols,
+				rows: t.rows.map((cells, id) =>
+					g?.has(id)
+						? { id, cells, state: 'dropped', cascaded: true }
+						: n?.has(id)
+							? { id, cells: effect.rows.get(t.name)![id], state: 'changed', before: cells }
+							: { id, cells }
+				)
+			},
+			out: {
+				columns: tableColumns(t, dialect),
+				rows: t.rows.flatMap((_, id) =>
+					g?.has(id) ? [] : [{ id, cells: effect.rows.get(t.name)![id] }]
+				)
+			},
+			depth: 0,
+			dml: 'delete',
+			cascade: { table: t.name, deleted: g?.size ?? 0, nulled: n?.size ?? 0 }
+		});
+	}
+	return { steps, result, affected: found.result.table.rows.length, tables: after };
 }
 
 function insert(stmt: InsertStmt, env: Env): DmlResult {
@@ -485,28 +701,52 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 		}
 	}
 
-	const rowid = isRowid(table, dialect);
-	let nextRowid =
-		Math.max(
-			0,
-			...table.rows.map((r) => Number(r[table.columns.findIndex((c) => c.name === rowid)]) || 0)
-		) + 1;
+	// Auto-numbered columns: PostgreSQL counts with its own sequence, the others take max + 1.
+	const autos = autoColumns(table, dialect);
+	const counters = new Map(
+		autos.map((ci) => [
+			ci,
+			dialect === 'postgres'
+				? (table.columns[ci].nextValue ?? 1)
+				: Math.max(0, ...table.rows.map((r) => Number(r[ci]) || 0)) + 1
+		])
+	);
 	const added = source.map((s, n) => {
-		const cells: Cell[] = table.columns.map(() => null);
+		const given = new Set<number>();
+		const cells: Cell[] = table.columns.map((c) => c.default ?? null);
 		targets.forEach((ci, j) => {
 			if (j >= s.cells.length) return;
+			given.add(ci);
 			cells[ci] = assign(s.cells[j], s.info[j], table.columns[ci], table.name, dialect, n + 1);
 		});
-		if (rowid) {
-			const ri = table.columns.findIndex((c) => c.name === rowid);
-			if (cells[ri] === null) cells[ri] = nextRowid;
-			nextRowid = Math.max(nextRowid, Number(cells[ri]) + 1);
+		for (const ci of autos) {
+			const col = table.columns[ci];
+			if (given.has(ci) && dialect === 'postgres' && col.always)
+				fail(`cannot insert a non-DEFAULT value into column "${col.name}"`);
+			const fill = !given.has(ci) || (cells[ci] === null && dialect !== 'postgres');
+			if (fill) cells[ci] = counters.get(ci)!;
+			if (fill || dialect !== 'postgres')
+				counters.set(ci, Math.max(counters.get(ci)!, Number(cells[ci]) + 1));
 		}
 		return cells;
 	});
 	const all = [...table.rows, ...added];
 	const first = table.rows.length;
-	checkConstraints(table, all, new Set(added.map((_, i) => first + i)), env, 'insert');
+	checkConstraints(
+		table,
+		all,
+		new Set(added.map((_, i) => first + i)),
+		env.tables,
+		dialect,
+		'insert'
+	);
+	const after: TableDef = {
+		...table,
+		rows: all,
+		columns: table.columns.map((c, ci) =>
+			counters.has(ci) && dialect === 'postgres' ? { ...c, nextValue: counters.get(ci) } : c
+		)
+	};
 
 	const columns = tableColumns(table, dialect, names);
 	const newRows: StepRow[] = added.map((cells, i) => ({ id: first + i, cells }));
@@ -539,7 +779,12 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 		dml: 'insert',
 		affected: added.length
 	});
-	return { steps, result, affected: added.length };
+	return {
+		steps,
+		result,
+		affected: added.length,
+		tables: env.tables.map((t) => (t === table ? after : t))
+	};
 }
 
 export function runDml(stmt: DmlStmt, env: Env): DmlResult {

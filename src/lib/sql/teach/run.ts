@@ -8,7 +8,7 @@
 // steps appear before the step that uses it (one level deeper, with a `scope`), followed by a
 // 'subquery' step with its result. A correlated subquery runs again for every outer row; its steps
 // aren't shown, but the WHERE / HAVING view gets a column with its value per row.
-import type { ColType, TableDef } from '../dataset/types.ts';
+import { scaleOf, type ColType, type TableDef } from '../dataset/types.ts';
 import type { Cell, ColumnKind, Dialect, StatementResult } from '../types.ts';
 import {
 	aggregatesIn,
@@ -20,7 +20,9 @@ import {
 	type FrameBound,
 	type Expr,
 	type OrderItem,
+	type DdlStmt,
 	type DmlStmt,
+	isDdl,
 	type Query,
 	type Statement,
 	isDml,
@@ -46,6 +48,7 @@ import {
 	type WindowExpr
 } from './evaluate.ts';
 import { TeachError } from './lexer.ts';
+import { runDdl } from './ddl.ts';
 import { runDml } from './dml.ts';
 import { parseStatement } from './parser.ts';
 
@@ -66,6 +69,11 @@ export interface StepColumn {
 	table?: string;
 	/** INSERT / UPDATE: the column gets new values. */
 	target?: boolean;
+	/** CREATE / ALTER TABLE: the type as written and the column's constraints. */
+	declared?: string;
+	badges?: string[];
+	/** ALTER TABLE … DROP COLUMN: the column goes. */
+	dropped?: boolean;
 }
 
 /**
@@ -90,6 +98,8 @@ export interface StepRow {
 	source?: number;
 	/** UPDATE: the row's values before the change. */
 	before?: Cell[];
+	/** DELETE: removed by ON DELETE CASCADE, not by the WHERE. */
+	cascaded?: boolean;
 }
 
 export interface StepTable {
@@ -113,7 +123,11 @@ export type StepKind =
 	| 'values'
 	| 'insert'
 	| 'update'
-	| 'delete';
+	| 'delete'
+	| 'cascade'
+	| 'create'
+	| 'alter'
+	| 'drop';
 
 /** Which part of the query a nested step belongs to. */
 export interface StepScope {
@@ -158,6 +172,12 @@ export interface Step {
 	affected?: number;
 	/** 'update': rows the WHERE found whose values stay the same (MySQL doesn't count them). */
 	unchanged?: number;
+	/** 'cascade': the other table, and how many of its rows ON DELETE removed or set to NULL. */
+	cascade?: { table: string; deleted: number; nulled: number };
+	/** CREATE / ALTER / DROP TABLE. */
+	ddl?: DdlStmt;
+	/** CREATE TABLE IF NOT EXISTS / DROP TABLE IF EXISTS: nothing to do (the table was there / wasn't). */
+	existed?: boolean;
 }
 
 export interface TeachRun {
@@ -167,6 +187,8 @@ export interface TeachRun {
 	result: StepTable;
 	/** INSERT / UPDATE / DELETE: rows inserted, changed or deleted. */
 	affected?: number;
+	/** Every table after the statement (the input for the next statement of a script). */
+	tables: TableDef[];
 }
 
 export interface TeachOptions {
@@ -389,10 +411,11 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 	};
 	if (isDml(statement)) {
 		const r = runDml(statement, env);
-		return { statement, steps: r.steps, result: r.result, affected: r.affected };
+		return { statement, ...r };
 	}
+	if (isDdl(statement)) return { statement, ...runDdl(statement, env) };
 	const { steps, result } = runQuery(statement, env, { depth: 0, ctes: new Map() });
-	return { statement, steps, result: result.table };
+	return { statement, steps, result: result.table, tables: opts.tables };
 }
 
 /** WITH, then one SELECT or several combined with UNION / INTERSECT / EXCEPT, then ORDER BY / LIMIT. */
@@ -824,7 +847,7 @@ export function runSelect(
 				source = {
 					columns: table.columns.map((c) => ({
 						name: c.name,
-						info: c.type === 'decimal' ? { type: c.type, scale: 2 } : { type: c.type }
+						info: { type: c.type, scale: scaleOf(c) }
 					})),
 					rows: table.rows,
 					pk: table.primaryKey
@@ -1747,7 +1770,7 @@ export function runSelect(
 /** The final result in the engines' format, for comparison in tests. */
 export function asStatementResult(run: TeachRun): StatementResult {
 	return {
-		command: isDml(run.statement) ? run.statement.kind.toUpperCase() : 'SELECT',
+		command: 'kind' in run.statement ? run.statement.kind.toUpperCase() : 'SELECT',
 		columns: run.result.columns.map((c) => ({ name: c.name, kind: c.kind })),
 		rows: run.result.rows.map((r) => r.cells),
 		rowsAffected: null

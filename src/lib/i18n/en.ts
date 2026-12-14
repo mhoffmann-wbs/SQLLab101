@@ -130,6 +130,33 @@ export default {
 		'This is the table {table} after the change: {n} rows. The statement itself returns no rows, only how many it changed.',
 	'step.explainAfterOne':
 		'This is the table {table} after the change: 1 row. The statement itself returns no rows, only how many it changed.',
+	'step.cascade': 'ON DELETE',
+	'step.create': 'CREATE TABLE',
+	'step.alter': 'ALTER TABLE',
+	'step.drop': 'DROP TABLE',
+	'step.explainCascade':
+		'ON DELETE CASCADE: {k} rows of {table} pointed to the deleted rows, so the database deletes them too.',
+	'step.explainSetNull':
+		'ON DELETE SET NULL: {k} rows of {table} pointed to the deleted rows. They stay, but their reference is now NULL.',
+	'step.explainCreate':
+		'CREATE TABLE makes the new table {table} with {c} columns. It has no rows yet.',
+	'step.explainCreateBadges':
+		'Under each column name you see its type and its rules (constraints). The database checks these rules for every row you insert or change later.',
+	'step.explainCreateExists':
+		'A table {table} already exists. IF NOT EXISTS leaves it as it is, without an error: the columns you wrote are not used.',
+	'step.explainDrop':
+		'DROP TABLE removes the table {table}: all {n} rows, its columns and its rules.',
+	'step.explainDropMissing': 'There is no table {table}. IF EXISTS turns the error into nothing.',
+	'step.explainDropped': 'The table {table} is gone. A query on it now gives an error.',
+	'step.explainAddColumn': 'ADD COLUMN appends the column {column} to {table}.',
+	'step.explainAddColumnNull': 'The rows that are already there get NULL in it.',
+	'step.explainAddColumnValue': 'The rows that are already there get its default value, {v}.',
+	'step.explainDropColumn':
+		'DROP COLUMN removes the column {column} from {table}, together with its value in every row.',
+	'step.explainRenameColumn':
+		'RENAME COLUMN gives the column {from} the new name {to}. The values stay.',
+	'step.explainRenameTable':
+		'RENAME TO renames the table {from} to {to}. Foreign keys that point to it follow the new name.',
 	'step.explainResult': 'The result has {n} rows and {c} columns.',
 	'step.explainResultOne': 'The result has 1 row and {c} columns.',
 	'step.order':
@@ -225,6 +252,7 @@ export default {
 	'table.was': 'was',
 	'table.added': 'new row',
 	'table.changed': 'changed',
+	'table.cascaded': 'deleted by ON DELETE CASCADE',
 	'table.empty': 'No rows.',
 	'table.rowNumber': 'Row',
 	'controls.play': 'Play',

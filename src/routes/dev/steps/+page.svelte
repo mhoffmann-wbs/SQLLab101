@@ -72,6 +72,24 @@
 		sql="INSERT INTO authors (id, name, country) VALUES (20, 'Ada Byrne', 'Ireland'), (21, 'Ben Okafor', NULL)"
 		start="insert"
 	/>
+	<h2>CREATE TABLE</h2>
+	<StepPlayer
+		sql="CREATE TABLE reviews (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), body VARCHAR(200), helpful INTEGER DEFAULT 0)"
+	/>
+	<h2>INSERT into a new table (setup)</h2>
+	<StepPlayer
+		setup="CREATE TABLE reviews (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), body VARCHAR(200), helpful INTEGER DEFAULT 0)"
+		sql="INSERT INTO reviews (id, book_id, rating) VALUES (1, 3, 5), (2, 16, 4)"
+		start="insert"
+	/>
+	<h2>ON DELETE CASCADE</h2>
+	<StepPlayer
+		setup="CREATE TABLE reviews (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), body VARCHAR(200), helpful INTEGER DEFAULT 0); INSERT INTO reviews (id, book_id, rating) VALUES (1, 16, 5), (2, 16, 4), (3, 2, 3)"
+		sql="DELETE FROM books WHERE id = 16"
+		start="cascade"
+	/>
+	<h2>ALTER TABLE</h2>
+	<StepPlayer sql="ALTER TABLE authors DROP COLUMN born_year" start="alter" />
 	<h2>Per-dialect snippet</h2>
 	<StepPlayer
 		sql={{

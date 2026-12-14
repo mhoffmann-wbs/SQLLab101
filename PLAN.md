@@ -219,7 +219,16 @@ Learned in Phases 1–2 (use in the content):
 - [x] Chapter 11, 4 modules: changing-data/{insert, update, delete, upsert} (every data-changing panel is
       `fresh`; upsert without a step-through); missions `changing-data-delivery-day`,
       `changing-data-spring-cleaning` (state goals). Chapter tile art. Mission messages render `code`.
-- [ ] Chapter 12: creating tables (CREATE TABLE, types, constraints, keys, ALTER/DROP) + missions
+- [x] Teaching engine for chapter 12: CREATE TABLE (types per dialect: PostgreSQL/MySQL reject unknown
+      names, SQLite affinity; NOT NULL, UNIQUE incl. composite, PRIMARY KEY, CHECK, DEFAULT, REFERENCES … ON
+      DELETE CASCADE / SET NULL, IDENTITY / SERIAL / AUTO_INCREMENT / AUTOINCREMENT per dialect; MySQL 8
+      ignores inline REFERENCES), ALTER TABLE ADD / DROP / RENAME COLUMN, RENAME TO, DROP TABLE. A 'create'
+      step shows the empty table with each column's type and constraint badges; 'alter' / 'drop' steps;
+      DELETE adds a 'cascade' step per table ON DELETE changed. Inserts check CHECK, VARCHAR length, NUMERIC
+      precision, defaults, PostgreSQL's identity sequence. `applyScript()`; `<StepPlayer setup={…}>`;
+      examples.ts may export `setup` (crosscheck runs it first). Later: CREATE TABLE … AS, ADD CONSTRAINT,
+      ALTER COLUMN TYPE, ON UPDATE, timestamps.
+- [ ] Chapter 12: creating tables modules + missions
 - [ ] Chapter 13: modelling & normalisation + missions
 - [ ] Chapter 14: indexes & EXPLAIN + missions
 - [ ] Chapter 15: transactions + missions

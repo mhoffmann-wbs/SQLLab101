@@ -134,6 +134,36 @@ export default {
 		'So sieht die Tabelle {table} nach der Änderung aus: {n} Zeilen. Die Anweisung selbst gibt keine Zeilen zurück, nur wie viele sie geändert hat.',
 	'step.explainAfterOne':
 		'So sieht die Tabelle {table} nach der Änderung aus: 1 Zeile. Die Anweisung selbst gibt keine Zeilen zurück, nur wie viele sie geändert hat.',
+	'step.cascade': 'ON DELETE',
+	'step.create': 'CREATE TABLE',
+	'step.alter': 'ALTER TABLE',
+	'step.drop': 'DROP TABLE',
+	'step.explainCascade':
+		'ON DELETE CASCADE: {k} Zeilen von {table} haben auf die gelöschten Zeilen gezeigt, also löscht die Datenbank sie mit.',
+	'step.explainSetNull':
+		'ON DELETE SET NULL: {k} Zeilen von {table} haben auf die gelöschten Zeilen gezeigt. Sie bleiben, aber ihr Verweis ist jetzt NULL.',
+	'step.explainCreate':
+		'CREATE TABLE legt die neue Tabelle {table} mit {c} Spalten an. Sie hat noch keine Zeilen.',
+	'step.explainCreateBadges':
+		'Unter jedem Spaltennamen siehst du den Typ und die Regeln (Constraints). Die Datenbank prüft diese Regeln für jede Zeile, die du später einfügst oder änderst.',
+	'step.explainCreateExists':
+		'Eine Tabelle {table} gibt es schon. IF NOT EXISTS lässt sie, wie sie ist, ohne Fehler: Die Spalten, die du geschrieben hast, werden nicht verwendet.',
+	'step.explainDrop':
+		'DROP TABLE entfernt die Tabelle {table}: alle {n} Zeilen, ihre Spalten und ihre Regeln.',
+	'step.explainDropMissing':
+		'Es gibt keine Tabelle {table}. IF EXISTS macht aus dem Fehler nichts.',
+	'step.explainDropped':
+		'Die Tabelle {table} ist weg. Eine Abfrage darauf gibt jetzt einen Fehler.',
+	'step.explainAddColumn': 'ADD COLUMN hängt die Spalte {column} an {table} an.',
+	'step.explainAddColumnNull': 'Die Zeilen, die schon da sind, bekommen darin NULL.',
+	'step.explainAddColumnValue':
+		'Die Zeilen, die schon da sind, bekommen darin den Standardwert {v}.',
+	'step.explainDropColumn':
+		'DROP COLUMN entfernt die Spalte {column} aus {table}, zusammen mit ihrem Wert in jeder Zeile.',
+	'step.explainRenameColumn':
+		'RENAME COLUMN gibt der Spalte {from} den neuen Namen {to}. Die Werte bleiben.',
+	'step.explainRenameTable':
+		'RENAME TO benennt die Tabelle {from} in {to} um. Fremdschlüssel, die auf sie zeigen, folgen dem neuen Namen.',
 	'step.explainResult': 'Das Ergebnis hat {n} Zeilen und {c} Spalten.',
 	'step.explainResultOne': 'Das Ergebnis hat 1 Zeile und {c} Spalten.',
 	'step.order':
@@ -230,6 +260,7 @@ export default {
 	'table.was': 'vorher',
 	'table.added': 'neue Zeile',
 	'table.changed': 'geändert',
+	'table.cascaded': 'durch ON DELETE CASCADE gelöscht',
 	'table.empty': 'Keine Zeilen.',
 	'table.rowNumber': 'Zeile',
 	'controls.play': 'Abspielen',

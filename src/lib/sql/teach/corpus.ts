@@ -3,7 +3,7 @@
 // differently. Where the dialects need different SQL, an entry is a snippet with per-dialect text.
 import type { SqlSnippet } from '../dialects/snippet.ts';
 
-export const corpus: SqlSnippet[] = [
+export const corpus: (SqlSnippet | { sql: string; setup: string })[] = [
 	'SELECT * FROM books',
 	'SELECT title, price FROM books',
 	'SELECT b.title FROM books AS b',
@@ -211,5 +211,49 @@ export const corpus: SqlSnippet[] = [
 	"DELETE FROM orders WHERE status = 'cancelled' AND id NOT IN (SELECT order_id FROM order_items)",
 	'DELETE FROM order_items',
 	'DELETE FROM orders AS o WHERE NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id)',
-	'DELETE FROM books WHERE id NOT IN (SELECT book_id FROM order_items) AND stock = 0'
+	'DELETE FROM books WHERE id NOT IN (SELECT book_id FROM order_items) AND stock = 0',
+	// Chapter 12: creating tables (checked as the table afterwards, column names included)
+	'CREATE TABLE reviews (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), body VARCHAR(200), helpful INTEGER DEFAULT 0, UNIQUE (book_id, body))',
+	'CREATE TABLE tags (id INTEGER PRIMARY KEY, label TEXT NOT NULL UNIQUE)',
+	'CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY)',
+	'CREATE TABLE prices (book_id INTEGER, valid_from DATE, amount NUMERIC(6, 2), PRIMARY KEY (book_id, valid_from))',
+	'ALTER TABLE books ADD COLUMN pages INTEGER',
+	"ALTER TABLE books ADD COLUMN format TEXT DEFAULT 'paperback'",
+	'ALTER TABLE customers ADD COLUMN newsletter INTEGER NOT NULL DEFAULT 0',
+	'ALTER TABLE employees DROP COLUMN salary',
+	'ALTER TABLE authors RENAME COLUMN born_year TO birth_year',
+	'DROP TABLE order_items',
+	{
+		setup:
+			'CREATE TABLE reviews (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), body VARCHAR(200), helpful INTEGER DEFAULT 0, UNIQUE (book_id, body))',
+		sql: "INSERT INTO reviews (id, book_id, rating, body) VALUES (1, 1, 5, 'Loved it'), (2, 1, 4, 'Good'), (3, 3, 2, NULL)"
+	},
+	{
+		setup:
+			'CREATE TABLE reviews (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), body VARCHAR(200), helpful INTEGER DEFAULT 0, UNIQUE (book_id, body)); INSERT INTO reviews (id, book_id, rating) VALUES (1, 1, 5), (2, 2, 3), (3, 3, 4)',
+		sql: 'SELECT r.id, b.title, r.rating, r.helpful FROM reviews r JOIN books b ON b.id = r.book_id ORDER BY r.id'
+	},
+	{
+		setup:
+			'CREATE TABLE reviews (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), body VARCHAR(200), helpful INTEGER DEFAULT 0, UNIQUE (book_id, body)); INSERT INTO reviews (id, book_id, rating) VALUES (1, 16, 5), (2, 16, 3), (3, 2, 4)',
+		sql: 'DELETE FROM books WHERE id = 16'
+	},
+	{
+		setup:
+			'CREATE TABLE reviews (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), body VARCHAR(200), helpful INTEGER DEFAULT 0, UNIQUE (book_id, body)); INSERT INTO reviews (id, book_id, rating) VALUES (1, 16, 5), (2, 2, 4)',
+		sql: 'SELECT * FROM reviews'
+	},
+	{
+		setup:
+			"CREATE TABLE notes (id INTEGER PRIMARY KEY, author_id INTEGER REFERENCES authors (id) ON DELETE SET NULL, text TEXT); INSERT INTO notes (id, author_id, text) VALUES (1, 8, 'a'), (2, 8, 'b'), (3, 1, 'c')",
+		sql: 'DELETE FROM authors WHERE id = 8'
+	},
+	{
+		setup: 'CREATE TABLE prices (book_id INTEGER, amount NUMERIC(6, 2))',
+		sql: 'INSERT INTO prices VALUES (1, 12.345), (2, 7)'
+	},
+	{
+		setup: 'CREATE TABLE codes (code VARCHAR(5), flag BOOLEAN DEFAULT FALSE)',
+		sql: "INSERT INTO codes (code) VALUES ('ab'), ('abcde')"
+	}
 ];

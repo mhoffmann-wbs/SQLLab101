@@ -51,8 +51,8 @@ CI (`.github/workflows/deploy.yml`) runs check, lint, test and build. On `main` 
 ## Architecture
 
 Built so far: the StatLab shell, `sql/` (engines, dataset, dialects, teaching engine incl. subqueries, set
-operations, window functions and INSERT/UPDATE/DELETE), `editor/SqlPanel`, the step visuals, missions (with state
-goals for DML) and the sandbox. **Planned** (see PLAN.md): chapters 12–15 (DDL, modelling, indexes, transactions).
+operations, window functions, INSERT/UPDATE/DELETE and CREATE/ALTER/DROP TABLE), `editor/SqlPanel`, the step visuals, missions (with state
+goals for DML) and the sandbox. **Planned** (see PLAN.md): chapters 13–15 (modelling, indexes, transactions).
 
 - **`src/lib/sql/`**: UI-free TypeScript (except `dialect.svelte.ts`). Types in `types.ts`.
   - `engines/`: a common `Engine` interface (`exec` → one `StatementResult` per statement, SQL errors returned as
@@ -71,7 +71,8 @@ goals for DML) and the sandbox. **Planned** (see PLAN.md): chapters 12–15 (DDL
   - `teach/`: the teaching engine, pure TS. `lexer.ts` → `parser.ts` (`parseStatement`: a query or one
     INSERT/UPDATE/DELETE; AST in `ast.ts`, clause `spans` for highlighting) → `evaluate.ts` → `run.ts`
     (DML in `dml.ts`: FROM/WHERE via `runSelect`, then an insert/update/delete step, constraints checked with
-    each dialect's message; the result is the table after the change) (`runTeach(sql, { dialect, tables })` →
+    each dialect's message; DDL in `ddl.ts`: CREATE TABLE becomes a `TableDef`; every run returns `tables`,
+    the schema afterwards, and `script.ts`'s `applyScript` chains statements, e.g. a module's `setup`) (`runTeach(sql, { dialect, tables })` →
     one `Step` per clause in
     logical order FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT; each step has an
     annotated `view` table and the `out` table it passes on; rows keep a stable `id`, their position in the first
@@ -105,7 +106,8 @@ goals for DML) and the sandbox. **Planned** (see PLAN.md): chapters 12–15 (DDL
 - **Modules**: the StatLab pattern. A module is a folder `src/lib/modules/<chapter>/<slug>/` with `meta.ts`,
   `content.{en,de}.md`, `examples.ts` (`export default { name: 'SELECT …' }`: every query a `StepPlayer` shows; the
   content imports it; an entry can be a per-dialect `SqlSnippet`, and each dialect's text is cross-checked on its
-  own engine), optional module-local components such as `Lesson.svelte` (own state; local `{en,de}`
+  own engine; an optional `export const setup` (e.g. CREATE TABLE) runs before each example, also in
+  `<StepPlayer setup={setup}>`), optional module-local components such as `Lesson.svelte` (own state; local `{en,de}`
   strings) and `Art.svelte`. `filtering/where` is the reference module to copy. `registry.ts`
   discovers modules via `import.meta.glob`, so adding a module never touches routes. Shared UI strings go in
   `src/lib/i18n/{en,de}.ts`, which must have the same keys. `registry.test.ts` checks that every module has

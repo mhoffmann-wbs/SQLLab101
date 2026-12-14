@@ -1,7 +1,7 @@
 // AST of the teaching subset: a query is an optional WITH list plus one SELECT, or several combined
 // with UNION / INTERSECT / EXCEPT. A SELECT has joins, grouping, CASE, CAST, the common functions and
-// subqueries (scalar, IN, EXISTS, derived tables) and window functions. A statement is a query or one
-// INSERT / UPDATE / DELETE.
+// subqueries (scalar, IN, EXISTS, derived tables) and window functions. A statement is a query, one
+// INSERT / UPDATE / DELETE, or one CREATE / ALTER / DROP TABLE.
 
 export type AggName = 'COUNT' | 'SUM' | 'AVG' | 'MIN' | 'MAX';
 
@@ -196,10 +196,84 @@ export interface DeleteStmt {
 }
 
 export type DmlStmt = InsertStmt | UpdateStmt | DeleteStmt;
-export type Statement = Query | DmlStmt;
+
+/** A foreign key: REFERENCES table [(column)] [ON DELETE CASCADE | SET NULL | RESTRICT | NO ACTION]. */
+export interface ReferenceSpec {
+	table: string;
+	column?: string;
+	onDelete?: 'cascade' | 'set null';
+}
+
+/** One column in CREATE TABLE or ALTER TABLE … ADD COLUMN. */
+export interface ColumnSpec {
+	name: string;
+	/** The type as written, upper case, e.g. 'VARCHAR(40)'; its name and numbers separately. */
+	declared: string;
+	typeName: string;
+	args: number[];
+	notNull: boolean;
+	primaryKey: boolean;
+	unique: boolean;
+	default?: Expr;
+	/** CHECK (…): the expression and its source text. */
+	check?: { expr: Expr; text: string };
+	references?: ReferenceSpec;
+	/** How the column is numbered automatically, as written. */
+	auto?: 'identity' | 'identityAlways' | 'serial' | 'autoIncrement' | 'autoincrement';
+	span: Span;
+}
+
+/** CREATE TABLE [IF NOT EXISTS] name (columns and table constraints). */
+export interface CreateTableStmt {
+	kind: 'create';
+	table: string;
+	ifNotExists: boolean;
+	columns: ColumnSpec[];
+	primaryKey?: string[];
+	uniques: string[][];
+	foreignKeys: (ReferenceSpec & { columns: string[] })[];
+	checks: { expr: Expr; text: string }[];
+	spans: { create: Span; body: Span };
+}
+
+/** DROP TABLE [IF EXISTS] name. */
+export interface DropTableStmt {
+	kind: 'drop';
+	table: string;
+	ifExists: boolean;
+	spans: { drop: Span };
+}
+
+export type AlterAction =
+	| { kind: 'addColumn'; column: ColumnSpec }
+	| { kind: 'dropColumn'; column: string }
+	| { kind: 'renameColumn'; from: string; to: string }
+	| { kind: 'renameTable'; to: string };
+
+/** ALTER TABLE name ADD COLUMN … | DROP COLUMN … | RENAME COLUMN … TO … | RENAME TO …. */
+export interface AlterTableStmt {
+	kind: 'alter';
+	table: string;
+	action: AlterAction;
+	spans: { alter: Span; action: Span };
+}
+
+export type DdlStmt = CreateTableStmt | DropTableStmt | AlterTableStmt;
+export type Statement = Query | DmlStmt | DdlStmt;
 
 export function isDml(s: Statement): s is DmlStmt {
-	return 'kind' in s;
+	return 'kind' in s && (s.kind === 'insert' || s.kind === 'update' || s.kind === 'delete');
+}
+
+export function isDdl(s: Statement): s is DdlStmt {
+	return 'kind' in s && (s.kind === 'create' || s.kind === 'drop' || s.kind === 'alter');
+}
+
+/** The table a statement changes (undefined for a query). */
+export function changedTable(s: Statement): string | undefined {
+	if (!('kind' in s)) return undefined;
+	if (s.kind === 'update' || s.kind === 'delete') return s.table.table;
+	return s.table;
 }
 
 /** The direct sub-expressions of an expression. */

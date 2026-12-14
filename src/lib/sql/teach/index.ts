@@ -11,4 +11,5 @@ export type {
 } from './run.ts';
 export { TeachError } from './lexer.ts';
 export { parse, parseStatement } from './parser.ts';
-export { isDml } from './ast.ts';
+export { isDml, isDdl, changedTable } from './ast.ts';
+export { applyScript, splitStatements } from './script.ts';

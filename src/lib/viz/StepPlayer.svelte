@@ -14,7 +14,9 @@
 	import {
 		runTeach,
 		TeachError,
-		isDml,
+		isDdl,
+		changedTable,
+		applyScript,
 		type Step,
 		type StepScope,
 		type TeachRun
@@ -28,10 +30,18 @@
 		sql: SqlSnippet;
 		editable?: boolean;
 		tables?: TableDef[];
+		/** Statements that run first, e.g. the CREATE TABLE of a table the query uses. */
+		setup?: SqlSnippet;
 		/** Step to open first (default: the first step). */
 		start?: Step['kind'] | 'result';
 	}
-	let { sql, editable = true, tables = bookshop, start }: Props = $props();
+	let { sql, editable = true, tables: given = bookshop, setup, start }: Props = $props();
+	// The tables after the setup script (on the teaching engine, in the current dialect).
+	const tables = $derived(
+		setup
+			? applyScript(textFor(setup, dialect.current), { dialect: dialect.current, tables: given })
+			: given
+	);
 
 	const lang = $derived(currentLang());
 	const original = $derived(textFor(sql, dialect.current));
@@ -134,6 +144,10 @@
 		insert: 'step.insert',
 		update: 'step.set',
 		delete: 'step.delete',
+		cascade: 'step.cascade',
+		create: 'step.create',
+		alter: 'step.alter',
+		drop: 'step.drop',
 		result: 'step.result'
 	};
 
@@ -144,7 +158,7 @@
 		const op = s.step?.setop;
 		if (op) return op.all ? `${op.op} ALL` : op.op;
 		if (s.kind === 'from' && s.step?.dml === 'update') return 'UPDATE';
-		if (s.kind === 'result' && run && isDml(run.statement)) return t(lang, 'step.tableAfter');
+		if (s.kind === 'result' && run && 'kind' in run.statement) return t(lang, 'step.tableAfter');
 		return t(lang, labels[s.kind]);
 	}
 
@@ -163,12 +177,8 @@
 		}
 	}
 
-	/** The table an INSERT / UPDATE / DELETE changes. */
-	function dmlTable(r: TeachRun): string {
-		const st = r.statement;
-		if (!isDml(st)) return '';
-		return typeof st.table === 'string' ? st.table : st.table.table;
-	}
+	/** The table an INSERT / UPDATE / DELETE or CREATE / ALTER / DROP TABLE changes. */
+	const dmlTable = (r: TeachRun): string => changedTable(r.statement) ?? '';
 	const hasWhere = (r: TeachRun) => r.steps.some((x) => x.kind === 'where' && x.depth === 0);
 	/** Explanations that differ between UPDATE and DELETE: '<base>.update' / '<base>.delete'. */
 	const dmlKey = (base: string, kind: string) => `${base}.${kind}` as MessageKey;
@@ -179,8 +189,12 @@
 
 	function explainStep(s: Stage, r: TeachRun): string[] {
 		const step = s.step;
-		if (!step && isDml(r.statement)) {
-			const name = dmlTable(r);
+		if (!step && isDdl(r.statement) && r.statement.kind === 'drop')
+			return [t(lang, 'step.explainDropped', { table: dmlTable(r) })];
+		if (!step && 'kind' in r.statement) {
+			const st = r.statement;
+			const name =
+				st.kind === 'alter' && st.action.kind === 'renameTable' ? st.action.to : dmlTable(r);
 			const n = r.result.rows.length;
 			return [t(lang, n === 1 ? 'step.explainAfterOne' : 'step.explainAfter', { table: name, n })];
 		}
@@ -388,6 +402,50 @@
 						: t(lang, 'step.explainDeleteAllRows', { k }),
 					...(n === 0 ? [t(lang, 'step.explainDeleteAll')] : [])
 				];
+			}
+			case 'cascade': {
+				const c = step.cascade!;
+				const lines: string[] = [];
+				if (c.deleted) lines.push(t(lang, 'step.explainCascade', { k: c.deleted, table: c.table }));
+				if (c.nulled) lines.push(t(lang, 'step.explainSetNull', { k: c.nulled, table: c.table }));
+				return lines;
+			}
+			case 'create': {
+				const table = dmlTable(r);
+				if (step.existed) return [t(lang, 'step.explainCreateExists', { table })];
+				return [
+					t(lang, 'step.explainCreate', { table, c: step.view.columns.length }),
+					t(lang, 'step.explainCreateBadges')
+				];
+			}
+			case 'drop': {
+				const table = dmlTable(r);
+				if (!step.view.columns.length) return [t(lang, 'step.explainDropMissing', { table })];
+				return [t(lang, 'step.explainDrop', { table, n: step.view.rows.length })];
+			}
+			case 'alter': {
+				const st = step.ddl!;
+				if (st.kind !== 'alter') return [];
+				const a = st.action;
+				const table = st.table;
+				switch (a.kind) {
+					case 'addColumn': {
+						const fill = step.out.rows[0]?.cells.at(-1) ?? null;
+						return [
+							t(lang, 'step.explainAddColumn', { table, column: a.column.name }),
+							fill === null
+								? t(lang, 'step.explainAddColumnNull')
+								: t(lang, 'step.explainAddColumnValue', { v: formatCell(fill) })
+						];
+					}
+					case 'dropColumn':
+						return [t(lang, 'step.explainDropColumn', { table, column: a.column })];
+					case 'renameColumn':
+						return [t(lang, 'step.explainRenameColumn', { from: a.from, to: a.to })];
+					case 'renameTable':
+						return [t(lang, 'step.explainRenameTable', { from: table, to: a.to })];
+				}
+				return [];
 			}
 			case 'limit': {
 				const lines: string[] = [];

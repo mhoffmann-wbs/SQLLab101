@@ -6,7 +6,8 @@
 	Rows with a `group` get a leading group column, rows with a `source` (set operations) a leading
 	column with the number of the query they come from.
 	Column marks: used (read by the clause), computed (new), extra (only a sort key), sub (what a subquery
-	gave per row), table (joins: a coloured top border per source table), target (INSERT / UPDATE set it).
+	gave per row), table (joins: a coloured top border per source table), target (INSERT / UPDATE set it),
+	declared + badges (CREATE / ALTER TABLE: the type and constraints), dropped (DROP COLUMN).
 -->
 <script lang="ts">
 	import { flip } from 'svelte/animate';
@@ -67,6 +68,8 @@
 						class:computed={c.computed || c.target}
 						class:extra={c.extra || c.sub}
 						class:from-table={c.table !== undefined}
+						class:gone={c.dropped}
+						class:defined={c.declared !== undefined}
 						style:--tc={tableColour(c.table)}
 					>
 						{#if c.table !== undefined}<small class="qualifier">
@@ -80,6 +83,8 @@
 						{:else if c.computed}<small>{t(lang, 'table.new')}</small>
 						{:else if c.target}<small>{t(lang, 'table.target')}</small>
 						{:else if c.used}<small>{t(lang, 'table.read')}</small>{/if}
+						{#if c.declared}<small class="type">{c.declared}</small>{/if}
+						{#each c.badges ?? [] as b (b)}<small class="badge">{b}</small>{/each}
 					</th>
 				{/each}
 			</tr>
@@ -121,6 +126,7 @@
 							class:used={col.used}
 							class:computed={col.computed || col.target}
 							class:extra={col.extra || col.sub}
+							class:gone={col.dropped}
 						>
 							{#if changed}<del class="old">
 									<span class="visually-hidden">{t(lang, 'table.was')}</span>
@@ -140,6 +146,8 @@
 						<td class="tag">{t(lang, 'table.added')}</td>
 					{:else if row.state === 'changed'}
 						<td class="tag">{t(lang, 'table.changed')}</td>
+					{:else if row.state === 'dropped' && row.cascaded}
+						<td class="tag">{t(lang, 'table.cascaded')}</td>
 					{:else if row.state === 'dropped'}
 						<td class="tag"><span class="visually-hidden">{t(lang, 'table.dropped')}</span></td>
 					{/if}
@@ -276,6 +284,31 @@
 	tr.added td.computed,
 	tr.changed td.computed {
 		font-weight: 700;
+	}
+	th.defined {
+		text-align: left;
+		vertical-align: top;
+	}
+	th small.type {
+		font: 0.72rem var(--mono);
+		color: var(--ink-2);
+	}
+	th small.badge {
+		display: block;
+		width: fit-content;
+		margin-top: 0.15rem;
+		padding: 0 0.3rem;
+		border: 1px solid var(--border);
+		border-radius: 3px;
+		font: 600 0.66rem var(--mono);
+		color: var(--ink);
+		white-space: nowrap;
+	}
+	th.gone,
+	td.gone {
+		color: var(--muted);
+		text-decoration: line-through;
+		text-decoration-color: var(--ink-2);
 	}
 	.old {
 		color: var(--muted);

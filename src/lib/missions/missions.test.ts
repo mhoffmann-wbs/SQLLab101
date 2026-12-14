@@ -75,8 +75,11 @@ async function expectedFor(m: Mission, dialect: Runnable): Promise<Expected> {
 async function play(m: Mission, dialect: Runnable, sql: string, expected: Expected) {
 	const hit = reachedGoals(m.goals, await run(dialect, sql), expected, dialect);
 	const checks: Record<string, StatementResult> = {};
-	for (const g of m.goals.filter(isStateGoal))
-		[checks[g.id]] = await run(dialect, textFor(g.query, dialect));
+	for (const g of m.goals.filter(isStateGoal)) {
+		// A check fails while its table doesn't exist yet: the goal is simply not reached.
+		const outcome = await engines[dialect].exec(textFor(g.query, dialect));
+		if (outcome.ok) checks[g.id] = outcome.results[0];
+	}
 	hit.push(...reachedStates(m.goals, checks, expected, dialect));
 	return m.goals.map((g) => g.id).filter((id) => hit.includes(id));
 }
