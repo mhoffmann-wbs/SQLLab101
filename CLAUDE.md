@@ -50,8 +50,8 @@ CI (`.github/workflows/deploy.yml`) runs check, lint, test and build. On `main` 
 
 ## Architecture
 
-Built so far: the StatLab shell, `sql/` engines, dataset and dialects, and `editor/SqlPanel`. **Planned** (see PLAN.md):
-`sql/teach/`, missions, sandbox. Update this section as they get built.
+Built so far: the StatLab shell, `sql/` (engines, dataset, dialects, teaching engine), `editor/SqlPanel`, the step
+visuals. **Planned** (see PLAN.md): missions, sandbox, teaching-engine support for later chapters.
 
 - **`src/lib/sql/`**: UI-free TypeScript (except `dialect.svelte.ts`). Types in `types.ts`.
   - `engines/`: a common `Engine` interface (`exec` → one `StatementResult` per statement, SQL errors returned as
@@ -64,21 +64,32 @@ Built so far: the StatLab shell, `sql/` engines, dataset and dialects, and `edit
     `engines.test.ts`, so add a check when you add a feature) and `snippet.ts`. Content passes SQL as a
     `SqlSnippet`: a string, or `{ sql, postgres?, sqlite?, mysql?, features? }`. MySQL has no engine: it shows the
     `mysql` text and runs the PostgreSQL text, and the UI says so.
-  - `teach/`: the teaching engine (tokenizer → subset parser → step planner) that emits an intermediate table with row
-    provenance per logical step (FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT).
-    The visuals animate these steps.
+  - `teach/`: the teaching engine, pure TS. `lexer.ts` → `parser.ts` (AST in `ast.ts`, clause `spans` for
+    highlighting) → `evaluate.ts` → `run.ts` (`runTeach(sql, { dialect, tables })` → one `Step` per clause in
+    logical order FROM → WHERE → SELECT → DISTINCT → ORDER BY → LIMIT; each step has an annotated `view` table and
+    the `out` table it passes on; rows keep a stable `id`, their position in the source table). Errors are a
+    `TeachError` with `kind` `syntax` / `unsupported` (valid SQL from a later chapter: JOIN, GROUP BY, aggregates,
+    subqueries…; the UI says "can't show this yet") / `runtime` (worded like the engine's error).
+    It models the dialects where they differ and values carry types (`Typed` in `evaluate.ts`): PostgreSQL/MySQL
+    use declared column types and exact decimals, SQLite the stored value and binary floats (`15.00 / 2` = 7.5 vs 7;
+    `ROUND(26.775, 2)` = 26.78 vs 26.77). Also LIKE case, ILIKE, NULL sort order, MySQL collation and `||`.
+    Extending it for a new chapter: AST + parser (remove the keyword from `LATER`), a new step kind in `run.ts`,
+    explanation strings in `StepPlayer`, corpus queries in `corpus.ts`.
   - `dataset/`: the bookshop schema and rows as data (`bookshop.ts`), rendered to DDL/INSERT per dialect
     (`render.ts`). Components that draw tables import the rows from here, so visuals and the SQL panel always agree.
   - `compare.ts`: result-set comparison (order-sensitive only when the reference uses ORDER BY; normalises types/NULL).
 - **Invariants:**
-  - The teaching engine is never the source of truth. Every visualised example query is tested on the teaching engine,
-    PGlite and SQLite, and the results must match.
+  - The teaching engine is never the source of truth. `teach/crosscheck.test.ts` runs `corpus.ts` and every
+    module's `examples.ts` on the teaching engine, PGlite and SQLite; the results must match (order too if the
+    query sorts or limits, so an example's ORDER BY must sort completely: add `, id`).
   - Every mission's reference solution is played in Vitest on both real engines. Each goal must pass, and at least one
     goal must be open at the start.
   - The dialect is one global store (`sql/dialect.svelte.ts`: `dialect.current`, `dialect.set()`), loaded from
     localStorage in the `[lang]` layout and switched by `ui/DialectSwitch` in the header.
 - **Modules**: the StatLab pattern. A module is a folder `src/lib/modules/<chapter>/<slug>/` with `meta.ts`,
-  `content.{en,de}.md`, `Lesson.svelte` (owns the state; local `{en,de}` strings) and `Art.svelte`. `registry.ts`
+  `content.{en,de}.md`, `examples.ts` (`export default { name: 'SELECT …' }`: every query a `StepPlayer` shows; the
+  content imports it), optional module-local components such as `Lesson.svelte` (own state; local `{en,de}`
+  strings) and `Art.svelte`. `filtering/where` is the reference module to copy. `registry.ts`
   discovers modules via `import.meta.glob`, so adding a module never touches routes. Shared UI strings go in
   `src/lib/i18n/{en,de}.ts`, which must have the same keys. `registry.test.ts` checks that every module has
   content in both languages. Chapters are fixed in `chapters.ts`. Tile art (`Art.svelte`, `ui/ChapterArt.svelte`)
@@ -88,12 +99,18 @@ Built so far: the StatLab shell, `sql/` engines, dataset and dialects, and `edit
 - **editor/**: `SqlPanel` (`<SqlPanel snippet={…} />` in content) is the one place where SQL gets run. CodeMirror is
   set up in `codemirror.ts` and imported dynamically on mount; a `<pre>` shows the query until then (prerender).
   The panel follows the dialect switch until you edit the query. `ResultGrid` renders one result set.
-- **viz/ui**: Svelte renders the SVG and d3 supplies only scales and shapes. Theme colours are CSS tokens from
+- **viz/**: `StepPlayer` (`<StepPlayer sql={examples.x} start="where" />`: clause highlight, step chips, explanation,
+  back/next/play, live editing; reads `sql` once, so wrap it in `{#key}` if a control changes the query),
+  `TableView` (one `StepTable`; rows keyed by id with `animate:flip`; verdict column, used/new/sort-key columns,
+  dropped and duplicate rows), `SchemaDiagram` (clickable ER diagram, `bind:selected`), `format.ts`. Svelte renders
+  the SVG and d3 supplies only scales and shapes. Theme colours are CSS tokens from
   `src/app.css`; never use raw hex in components.
 
 ## Verifying UI changes
 
-Run `npm run dev` (or build + `vite preview`), then use the headless-Chrome helpers:
+Run `npm run dev` (or build + `vite preview`), then use the headless-Chrome helpers. **Restart `vite preview` after
+every rebuild**: it indexes `build/` at startup, so new hashed CSS/JS files return 404 and pages render unstyled
+(an audit of such pages is meaningless).
 
 - `node scripts/screenshot.mjs <url> <out.png> "<js>" [waitMs]`: runs JS in the page (inside an async function; it
   must `return` a value), saves a screenshot and prints the return value and console messages. Env: `W`/`H` window
@@ -102,7 +119,7 @@ Run `npm run dev` (or build + `vite preview`), then use the headless-Chrome help
   (with a `BASE_PATH=/SQLLab101` build in `vite preview`): axe-core audit of all pages. Run it for `light` and `dark`
   and keep it at zero violations. In zsh an unquoted `$(…)` list is not word-split, hence `xargs`.
 
-Check both languages, both themes, a narrow width (`W=500`) and every dialect. `/dev/sql` (dev server only) has SQL
+Check both languages, both themes, a narrow width (`W=500`) and every dialect. `/dev/sql`, `/dev/steps` and `/dev/schema` (dev server only) are test benches; `/dev/sql` has SQL
 panels for every case: same/different per dialect, DML, several statements, an error. To switch the dialect in a
 script, set the header `select`'s value and dispatch a `change` event. Don't reload the page: that ends the script.
 

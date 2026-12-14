@@ -1,0 +1,9 @@
+<!-- Tile illustration: only the first rows are kept (see art.css). -->
+<script lang="ts">
+	import { ART_H, ART_W } from '#lib/ui/art.ts';
+	import TableArt from '#lib/ui/TableArt.svelte';
+</script>
+
+<svg class="art" viewBox="0 0 {ART_W} {ART_H}" aria-hidden="true" focusable="false">
+	<TableArt x={50} cols={4} cellW={34} rows={5} pickRows={[0, 1, 2]} dropRows={[3, 4]} />
+</svg>

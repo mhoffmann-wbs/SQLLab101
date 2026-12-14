@@ -19,7 +19,7 @@
 
 <!-- Scrollable regions must be keyboard-focusable (axe: scrollable-region-focusable). -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="grid-wrap" tabindex="0" role="region" aria-label={caption}>
+<div class="grid-wrap" tabindex="0" role="group" aria-label={caption}>
 	<table>
 		<caption class="visually-hidden">{caption}</caption>
 		<thead>

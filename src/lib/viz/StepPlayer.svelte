@@ -256,7 +256,7 @@
 	{/if}
 
 	{#if run && stage}
-		<nav class="stages" aria-label={t(lang, 'step.steps')}>
+		<div class="stages" role="group" aria-label={t(lang, 'step.steps')}>
 			<ol>
 				{#each stages as s, i (s.kind)}
 					<li>
@@ -274,7 +274,7 @@
 					</li>
 				{/each}
 			</ol>
-		</nav>
+		</div>
 
 		<div class="explain" aria-live="polite">
 			{#each explain(stage, run) as line, i (i)}<p>{line}</p>{/each}

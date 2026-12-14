@@ -25,7 +25,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable region must be focusable) -->
-<div class="wrap" tabindex="0" role="region" aria-label={caption} style:max-height={maxHeight}>
+<div class="wrap" tabindex="0" role="group" aria-label={caption} style:max-height={maxHeight}>
 	<table>
 		<caption class="visually-hidden">{caption}</caption>
 		<thead>
@@ -155,9 +155,10 @@
 			color-mix(in srgb, var(--series-1) 7%, transparent)
 		);
 	}
+	/* Muted colour rather than opacity: the text must keep AA contrast. */
 	tr.dropped td:not(.verdict-col),
 	tr.duplicate td:not(.tag) {
-		opacity: 0.45;
+		color: var(--muted);
 		text-decoration: line-through;
 		text-decoration-color: var(--ink-2);
 	}

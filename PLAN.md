@@ -120,18 +120,28 @@ Each phase ends with a deployable state.
 - [x] SqlPanel (CodeMirror, Run, results grid, errors, differs-badges, compare-dialects box); `compare.ts` with tests;
       dev-only test bench at `/dev/sql`
 
-Learned in Phase 1 (use in the content):
+Learned in Phases 1–2 (use in the content):
+
+- `ROUND(22.5 * 1.19, 2)` is 26.78 in PostgreSQL but 26.77 in SQLite (binary float); `price / 2` for a price of
+  15.00 is 7.5 in PostgreSQL but 7 in SQLite (it stores 15.00 in a NUMERIC column as an integer). Good material
+  for chapter 5 (functions & expressions).
+- MySQL's default collation ignores case: `city = 'berlin'` matches 'Berlin' only there (`textEquality`).
 
 - PostgreSQL sorts NULL as the largest value, SQLite as the smallest (`nullOrder` feature): `ORDER BY price DESC`
   puts "The Weather Book" first in PostgreSQL and last in SQLite. Good material for chapters 3 and 4.
 - NUMERIC prints as `14.90` in PostgreSQL and `14.9` in SQLite (same value, different display).
 - First run: PostgreSQL ≈ 1 s (≈ 3.5 MB gzipped download), SQLite ≈ 0.1 s (≈ 340 KB).
 
-### Phase 2 – Teaching engine + chapters 1–3
+### Phase 2 – Teaching engine + chapters 1–3 ✅ (2026-12-14)
 
-- [ ] `teach/` tokenizer, parser, step planner for SELECT/WHERE/ORDER BY/LIMIT; cross-engine test harness
-- [ ] TableView, StepPlayer, SchemaDiagram
-- [ ] Chapters 1–3 (one module at a time, both languages)
+- [x] `teach/` tokenizer, parser, step planner for SELECT/WHERE/ORDER BY/LIMIT; cross-engine test harness
+      (corpus + every module's `examples.ts`)
+- [x] TableView, StepPlayer, SchemaDiagram
+- [x] Chapters 1–3, 10 modules in EN/DE: tables/{what-is-a-table, database-schema, data-types},
+      select/{select-columns, expressions-aliases, distinct, limit}, filtering/{where, and-or-not, in-between-like,
+      order-by}. Module-local components: ColumnPicker, TruthTable, schema/table Lessons.
+- Later: upgrade `tables/what-is-a-table` (Phase 0 placeholder) to TableView; a MySQL-mode test for the teaching
+  engine's MySQL rules (no engine to cross-check against).
 
 ### Phase 3 – Missions + sandbox
 
