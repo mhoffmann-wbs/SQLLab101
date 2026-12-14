@@ -12,6 +12,11 @@ export type SqlSnippet =
 			postgres?: string;
 			sqlite?: string;
 			mysql?: string;
+			/**
+			 * What runs in MySQL mode when the PostgreSQL text would give a different result than MySQL
+			 * (e.g. CONCAT with a NULL): a PostgreSQL query that reproduces MySQL's answer.
+			 */
+			mysqlEquivalent?: string;
 			features?: FeatureId[];
 	  };
 
@@ -38,7 +43,8 @@ export function resolveSnippet(snippet: SqlSnippet, dialect: Dialect): ResolvedS
 	const features = typeof snippet === 'string' ? [] : (snippet.features ?? []);
 	if (dialect === 'mysql') {
 		const shown = textFor(snippet, 'mysql');
-		const run = textFor(snippet, 'postgres');
+		const run =
+			(typeof snippet !== 'string' && snippet.mysqlEquivalent) || textFor(snippet, 'postgres');
 		return { shown, run, runOn: 'postgres', equivalent: true, differs, features };
 	}
 	const text = textFor(snippet, dialect);

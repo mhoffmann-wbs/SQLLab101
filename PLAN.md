@@ -155,6 +155,15 @@ Learned in Phases 1–2 (use in the content):
 
 ### Phase 4 – Chapters 4–7 (NULL, functions, aggregation, JOINs) + their missions
 
+- [x] Chapter 4 (NULL), 3 modules in EN/DE: null/{what-is-null, is-null, coalesce} (module-local three-valued
+      TruthTable3), 2 missions (`null-customer-gaps`, `null-price-list`). No teaching-engine changes needed.
+      New dialect features `nullSafeEqual` (IS DISTINCT FROM / `<=>`) and `concatNull` (CONCAT skips NULL except
+      in MySQL). New `SqlSnippet.mysqlEquivalent`: the PostgreSQL query that MySQL mode runs when the PostgreSQL
+      text would give a different result than MySQL.
+- [ ] Chapter 5 (functions & expressions): teaching engine needs CASE, CAST and more string/number/date functions
+- [ ] Chapter 6 (aggregation): teaching engine needs aggregates, GROUP BY, HAVING (new step kinds + GroupBuckets)
+- [ ] Chapter 7 (JOINs): teaching engine needs JOIN steps (row-matching visual)
+
 ### Phase 5 – Chapters 8–10 (subqueries/CTEs, set operations, window functions) + their missions
 
 ### Phase 6 – Chapters 11–15 (DML, DDL, modelling, indexes/EXPLAIN, transactions) + their missions
@@ -162,3 +171,8 @@ Learned in Phases 1–2 (use in the content):
 ## Additional examples (backlog)
 
 _(Ideas for second/third examples inside existing modules go here.)_
+
+- `null/what-is-null`: `born_year` of author 8 (`WHERE born_year < 1980` vs `NOT …`); employees.manager_id.
+- `null/is-null`: books without a category (`category_id IS NULL`), the owner without a manager.
+- `null/coalesce`: `COALESCE(price, 0) * stock` as its own step-through; NULL in `||` as a StepPlayer
+  (needs a per-dialect StepPlayer query, since `||` is OR in MySQL).

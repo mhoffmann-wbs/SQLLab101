@@ -36,6 +36,14 @@ describe('resolveSnippet', () => {
 		});
 	});
 
+	it('runs mysqlEquivalent in MySQL mode when the PostgreSQL text would answer differently', () => {
+		const r = resolveSnippet({ ...snippet, mysqlEquivalent: 'SELECT 2' }, 'mysql');
+		expect(r).toMatchObject({ shown: snippet.mysql, run: 'SELECT 2', runOn: 'postgres' });
+		expect(resolveSnippet({ ...snippet, mysqlEquivalent: 'SELECT 2' }, 'postgres').run).toBe(
+			snippet.sql
+		);
+	});
+
 	it('treats a plain string as the same everywhere', () => {
 		const r = resolveSnippet('SELECT 1', 'postgres');
 		expect(r.differs).toBe(false);

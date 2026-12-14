@@ -65,8 +65,9 @@ for missions.
     SQLite column kinds are inferred from values. `vite.config.ts` excludes PGlite from dep optimisation.
   - `dialects/`: `features.ts` (syntax per dialect + `{en,de}` note; claims are checked against both engines in
     `engines.test.ts`, so add a check when you add a feature) and `snippet.ts`. Content passes SQL as a
-    `SqlSnippet`: a string, or `{ sql, postgres?, sqlite?, mysql?, features? }`. MySQL has no engine: it shows the
-    `mysql` text and runs the PostgreSQL text, and the UI says so.
+    `SqlSnippet`: a string, or `{ sql, postgres?, sqlite?, mysql?, mysqlEquivalent?, features? }`. MySQL has no
+    engine: it shows the `mysql` text and runs the PostgreSQL text (or `mysqlEquivalent`, a PostgreSQL query that
+    gives MySQL's result where the PostgreSQL text wouldn't), and the UI says so.
   - `teach/`: the teaching engine, pure TS. `lexer.ts` → `parser.ts` (AST in `ast.ts`, clause `spans` for
     highlighting) → `evaluate.ts` → `run.ts` (`runTeach(sql, { dialect, tables })` → one `Step` per clause in
     logical order FROM → WHERE → SELECT → DISTINCT → ORDER BY → LIMIT; each step has an annotated `view` table and

@@ -111,6 +111,28 @@ describe('dialect notes hold in the real engines', () => {
 		expect((await first('sqlite', sql)).at(-1)?.[0]).toBeNull();
 	});
 
+	it('nullSafeEqual: IS DISTINCT FROM counts NULL cities as different from Berlin', async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			expect(
+				await first(d, "SELECT COUNT(*) FROM customers WHERE city IS DISTINCT FROM 'Berlin'")
+			).toEqual([[8]]);
+			expect(await first(d, "SELECT COUNT(*) FROM customers WHERE city <> 'Berlin'")).toEqual([
+				[6]
+			]);
+		}
+		expect(
+			await first('sqlite', "SELECT COUNT(*) FROM customers WHERE city IS NOT 'Berlin'")
+		).toEqual([[8]]);
+	});
+
+	it('concatNull: || gives NULL, CONCAT skips NULL in both', async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			expect(await first(d, "SELECT 'Paris' || NULL, CONCAT('Paris', NULL)")).toEqual([
+				[null, 'Paris']
+			]);
+		}
+	});
+
 	it('integerDivision: 7 / 2 is 3 in both', async () => {
 		for (const d of ['postgres', 'sqlite'] as const) {
 			expect(await first(d, 'SELECT 7 / 2')).toEqual([[3]]);

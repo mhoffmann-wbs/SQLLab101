@@ -159,6 +159,30 @@ export const features = {
 			de: 'PostgreSQL sortiert NULL, als wäre es größer als jeder Wert, SQLite und MySQL, als wäre es kleiner. In PostgreSQL und SQLite legst du es mit NULLS FIRST oder NULLS LAST selbst fest.'
 		}
 	},
+	nullSafeEqual: {
+		title: { en: 'Comparing with NULL as a value', de: 'Vergleichen mit NULL als Wert' },
+		syntax: {
+			postgres: "city IS DISTINCT FROM 'Berlin'",
+			sqlite: "city IS DISTINCT FROM 'Berlin'",
+			mysql: "NOT (city <=> 'Berlin')"
+		},
+		note: {
+			en: 'IS DISTINCT FROM works like <>, but treats NULL as an ordinary value: it gives TRUE or FALSE, never NULL. SQLite also lets you write IS NOT. MySQL has the operator <=> for "equal, NULL included" instead.',
+			de: 'IS DISTINCT FROM funktioniert wie <>, behandelt NULL aber wie einen normalen Wert: Das Ergebnis ist TRUE oder FALSE, nie NULL. SQLite erlaubt auch IS NOT. MySQL hat stattdessen den Operator <=> für „gleich, NULL eingeschlossen“.'
+		}
+	},
+	concatNull: {
+		title: { en: 'CONCAT and NULL', de: 'CONCAT und NULL' },
+		syntax: {
+			postgres: "CONCAT('Paris', NULL)  -- 'Paris'",
+			sqlite: "CONCAT('Paris', NULL)  -- 'Paris'",
+			mysql: "CONCAT('Paris', NULL)  -- NULL"
+		},
+		note: {
+			en: 'With ||, one NULL makes the whole text NULL in PostgreSQL and SQLite. CONCAT() skips NULLs there. In MySQL, CONCAT() returns NULL as soon as one part is NULL.',
+			de: 'Mit || macht ein einziges NULL in PostgreSQL und SQLite den ganzen Text zu NULL. CONCAT() überspringt NULL dort. In MySQL liefert CONCAT() NULL, sobald ein Teil NULL ist.'
+		}
+	},
 	fullJoin: {
 		title: { en: 'FULL OUTER JOIN', de: 'FULL OUTER JOIN' },
 		syntax: {
