@@ -9,6 +9,7 @@ import select from './select.ts';
 import setOperations from './set-operations.ts';
 import subqueries from './subqueries.ts';
 import tables from './tables.ts';
+import windowFunctions from './window-functions.ts';
 import type { Mission } from './types.ts';
 
 export type { Goal, Mission } from './types.ts';
@@ -22,7 +23,8 @@ const all = [
 	...aggregation,
 	...joins,
 	...subqueries,
-	...setOperations
+	...setOperations,
+	...windowFunctions
 ];
 
 export const missions: Mission[] = chapters.flatMap((c) => all.filter((m) => m.chapter === c.id));

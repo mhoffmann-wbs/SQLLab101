@@ -176,7 +176,7 @@ Learned in Phases 1–2 (use in the content):
   reports errors there. A dedicated row-matching visual for joins (two tables with lines) beyond the step table;
   a module-local "written vs logical order" component for `aggregation/execution-order`.
 
-### Phase 5 – Chapters 8–10 (subqueries/CTEs, set operations, window functions) + their missions
+### Phase 5 – Chapters 8–10 (subqueries/CTEs, set operations, window functions) + their missions ✅ (2026-12-14)
 
 - [x] Teaching engine for chapters 8–9: `parse()` returns a `Query` (WITH list, SELECTs joined by
       UNION/INTERSECT/EXCEPT [ALL], compound ORDER BY/LIMIT); scalar subqueries, `IN (SELECT …)`, `EXISTS`,
@@ -197,7 +197,10 @@ Learned in Phases 1–2 (use in the content):
       UNBOUNDED/CURRENT ROW/n PRECEDING|FOLLOWING; also over grouped rows). A 'window' step between HAVING and
       SELECT shows the rows in partition order (Partition column) with the window values first. Error in
       WHERE as in the engines. Later: GROUPS frames, RANGE with offsets, named windows, PERCENT_RANK/CUME_DIST.
-- [ ] Chapter 10, 4 modules: window-functions/{over-partition, ranking, running-totals, lag-lead}; 2 missions
+- [x] Chapter 10, 4 modules: window-functions/{over-partition, ranking, running-totals, lag-lead}; missions
+      `window-functions-shelf-rankings`, `window-functions-order-diary`
+- Later: a StepPlayer view of the frame (which rows the current row's window covers); highlight every
+  window function's span, not only the first; a step-through of a correlated subquery for one chosen row.
 
 ### Phase 6 – Chapters 11–15 (DML, DDL, modelling, indexes/EXPLAIN, transactions) + their missions
 
