@@ -46,6 +46,62 @@ export default {
 	'sql.mysqlSame':
 		"MySQL can't run in the browser, so this ran on PostgreSQL. The query is the same in MySQL.",
 	'sql.mysqlEdited': "MySQL can't run in the browser, so your query ran on PostgreSQL.",
+	'step.from': 'FROM',
+	'step.where': 'WHERE',
+	'step.select': 'SELECT',
+	'step.distinct': 'DISTINCT',
+	'step.orderBy': 'ORDER BY',
+	'step.limit': 'LIMIT',
+	'step.result': 'Result',
+	'step.steps': 'Steps of the query',
+	'step.prev': 'Previous step',
+	'step.next': 'Next step',
+	'step.play': 'Play all steps',
+	'step.pause': 'Pause',
+	'step.edit': 'Change the query',
+	'step.done': 'Done',
+	'step.reset': 'Original query',
+	'step.explainFrom': 'The query starts with all {n} rows of the table {table}.',
+	'step.explainWhere':
+		'The condition is checked for every row. {t} rows give TRUE and stay; {f} give FALSE and are removed.',
+	'step.explainWhereNull':
+		'{u} rows give NULL (unknown). They are removed too: WHERE keeps only TRUE.',
+	'step.explainWhereNullOne':
+		'1 row gives NULL (unknown). It is removed too: WHERE keeps only TRUE.',
+	'step.explainWhereOne':
+		'The condition is checked for every row. TRUE rows stay, FALSE rows are removed: {t} TRUE, {f} FALSE.',
+	'step.explainSelect':
+		'SELECT reads the highlighted columns and builds the result columns from them.',
+	'step.explainSelectStar': '* means: all columns, in table order.',
+	'step.explainDistinct':
+		'DISTINCT removes rows that repeat an earlier row exactly: {d} duplicates go.',
+	'step.explainDistinctOne':
+		'DISTINCT removes rows that repeat an earlier row exactly: 1 duplicate goes.',
+	'step.explainDistinctNone': 'DISTINCT finds no duplicates here; every row stays.',
+	'step.explainOrder': 'ORDER BY sorts the rows.',
+	'step.explainOrderExtra':
+		'Columns marked “sort key” are only used for sorting and are not part of the result.',
+	'step.explainOrderNulls':
+		'NULL counts as larger than every value in PostgreSQL and as smaller in SQLite and MySQL.',
+	'step.explainLimit': 'LIMIT keeps {k} of the {n} rows.',
+	'step.explainOffset': 'OFFSET first skips {o} rows.',
+	'step.explainResult': 'The result has {n} rows and {c} columns.',
+	'step.explainResultOne': 'The result has 1 row and {c} columns.',
+	'step.order':
+		'Written order differs from run order: the database runs FROM first and SELECT late.',
+	'step.syntaxError': 'This is not valid SQL yet',
+	'step.unsupported':
+		'The visualiser can’t show this query yet. You can still run it in a SQL panel.',
+	'step.runtimeError': '{engine} would report an error',
+	'step.mysqlRules': 'Using MySQL’s rules (simulated)',
+	'table.verdict': 'Condition',
+	'table.sortKey': 'sort key',
+	'table.new': 'new',
+	'table.read': 'read',
+	'table.duplicateOf': 'same as row {n}',
+	'table.dropped': 'removed',
+	'table.empty': 'No rows.',
+	'table.rowNumber': 'Row',
 	'controls.play': 'Play',
 	'controls.pause': 'Pause',
 	'controls.step': 'Step',

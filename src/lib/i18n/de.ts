@@ -49,6 +49,61 @@ export default {
 	'sql.mysqlSame':
 		'MySQL läuft nicht im Browser, deshalb lief das auf PostgreSQL. In MySQL lautet die Abfrage genauso.',
 	'sql.mysqlEdited': 'MySQL läuft nicht im Browser, deshalb lief deine Abfrage auf PostgreSQL.',
+	'step.from': 'FROM',
+	'step.where': 'WHERE',
+	'step.select': 'SELECT',
+	'step.distinct': 'DISTINCT',
+	'step.orderBy': 'ORDER BY',
+	'step.limit': 'LIMIT',
+	'step.result': 'Ergebnis',
+	'step.steps': 'Schritte der Abfrage',
+	'step.prev': 'Vorheriger Schritt',
+	'step.next': 'Nächster Schritt',
+	'step.play': 'Alle Schritte abspielen',
+	'step.pause': 'Pause',
+	'step.edit': 'Abfrage ändern',
+	'step.done': 'Fertig',
+	'step.reset': 'Ursprüngliche Abfrage',
+	'step.explainFrom': 'Die Abfrage beginnt mit allen {n} Zeilen der Tabelle {table}.',
+	'step.explainWhere':
+		'Die Bedingung wird für jede Zeile geprüft. {t} Zeilen ergeben TRUE und bleiben; {f} ergeben FALSE und fliegen raus.',
+	'step.explainWhereNull':
+		'{u} Zeilen ergeben NULL (unbekannt). Auch sie fliegen raus: WHERE behält nur TRUE.',
+	'step.explainWhereNullOne':
+		'1 Zeile ergibt NULL (unbekannt). Auch sie fliegt raus: WHERE behält nur TRUE.',
+	'step.explainWhereOne':
+		'Die Bedingung wird für jede Zeile geprüft. TRUE bleibt, FALSE fliegt raus: {t}-mal TRUE, {f}-mal FALSE.',
+	'step.explainSelect': 'SELECT liest die markierten Spalten und baut daraus die Ergebnisspalten.',
+	'step.explainSelectStar': '* bedeutet: alle Spalten, in der Reihenfolge der Tabelle.',
+	'step.explainDistinct':
+		'DISTINCT entfernt Zeilen, die eine frühere Zeile genau wiederholen: {d} Duplikate fallen weg.',
+	'step.explainDistinctOne':
+		'DISTINCT entfernt Zeilen, die eine frühere Zeile genau wiederholen: 1 Duplikat fällt weg.',
+	'step.explainDistinctNone': 'DISTINCT findet hier keine Duplikate; alle Zeilen bleiben.',
+	'step.explainOrder': 'ORDER BY sortiert die Zeilen.',
+	'step.explainOrderExtra':
+		'Spalten mit der Markierung „Sortierschlüssel“ dienen nur zum Sortieren und gehören nicht zum Ergebnis.',
+	'step.explainOrderNulls':
+		'NULL zählt in PostgreSQL als größer als jeder Wert, in SQLite und MySQL als kleiner.',
+	'step.explainLimit': 'LIMIT behält {k} der {n} Zeilen.',
+	'step.explainOffset': 'OFFSET überspringt zuerst {o} Zeilen.',
+	'step.explainResult': 'Das Ergebnis hat {n} Zeilen und {c} Spalten.',
+	'step.explainResultOne': 'Das Ergebnis hat 1 Zeile und {c} Spalten.',
+	'step.order':
+		'Geschriebene Reihenfolge ≠ Ausführungsreihenfolge: Die Datenbank führt FROM zuerst und SELECT spät aus.',
+	'step.syntaxError': 'Das ist noch kein gültiges SQL',
+	'step.unsupported':
+		'Diese Abfrage kann die Visualisierung noch nicht zeigen. In einem SQL-Panel kannst du sie trotzdem ausführen.',
+	'step.runtimeError': '{engine} würde einen Fehler melden',
+	'step.mysqlRules': 'Mit den Regeln von MySQL (simuliert)',
+	'table.verdict': 'Bedingung',
+	'table.sortKey': 'Sortierschlüssel',
+	'table.new': 'neu',
+	'table.read': 'gelesen',
+	'table.duplicateOf': 'wie Zeile {n}',
+	'table.dropped': 'entfernt',
+	'table.empty': 'Keine Zeilen.',
+	'table.rowNumber': 'Zeile',
 	'controls.play': 'Abspielen',
 	'controls.pause': 'Pause',
 	'controls.step': 'Schritt',

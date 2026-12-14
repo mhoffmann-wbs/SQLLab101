@@ -36,6 +36,21 @@ export const features = {
 			de: 'LIKE unterscheidet in PostgreSQL Groß- und Kleinschreibung, ILIKE nicht. In SQLite (bei ASCII-Buchstaben) und MySQL (Standard-Collation) ignoriert LIKE sie bereits.'
 		}
 	},
+	textEquality: {
+		title: {
+			en: 'Upper and lower case in comparisons',
+			de: 'Groß- und Kleinschreibung beim Vergleichen'
+		},
+		syntax: {
+			postgres: "city = 'berlin'  -- no match for 'Berlin'",
+			sqlite: "city = 'berlin'  -- no match for 'Berlin'",
+			mysql: "city = 'berlin'  -- matches 'Berlin'"
+		},
+		note: {
+			en: "PostgreSQL and SQLite compare text exactly, so 'berlin' and 'Berlin' are different. MySQL's default collation ignores case (and accents), so they are equal there.",
+			de: "PostgreSQL und SQLite vergleichen Text exakt, 'berlin' und 'Berlin' sind also verschieden. Die Standard-Collation von MySQL ignoriert Groß- und Kleinschreibung (und Akzente), dort sind sie gleich."
+		}
+	},
 	integerDivision: {
 		title: { en: 'Dividing whole numbers', de: 'Ganze Zahlen teilen' },
 		syntax: {

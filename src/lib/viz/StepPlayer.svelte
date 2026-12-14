@@ -1,0 +1,426 @@
+<!--
+	Steps through a query in SQL's logical order (FROM → WHERE → SELECT → DISTINCT → ORDER BY → LIMIT →
+	result) with the teaching engine. Highlights the active clause in the query, shows the table of each
+	step and explains it. The query can be edited; the steps update as you type.
+-->
+<script lang="ts">
+	import { onMount, untrack } from 'svelte';
+	import { currentLang, t, type MessageKey } from '#lib/i18n/index.ts';
+	import { bookshop, type TableDef } from '#lib/sql/dataset/index.ts';
+	import { dialect } from '#lib/sql/dialect.svelte.ts';
+	import { runTeach, TeachError, type Step, type TeachRun } from '#lib/sql/teach/index.ts';
+	import { dialectNames } from '#lib/sql/types.ts';
+	import type { SqlEditor } from '#lib/editor/codemirror.ts';
+	import TableView from './TableView.svelte';
+
+	interface Props {
+		sql: string;
+		editable?: boolean;
+		tables?: TableDef[];
+		/** Step to open first (default: the first step). */
+		start?: Step['kind'] | 'result';
+	}
+	let { sql, editable = true, tables = bookshop, start }: Props = $props();
+
+	const lang = $derived(currentLang());
+	let query = $state(untrack(() => sql));
+	let editing = $state(false);
+	let duration = $state(400);
+	let playing = $state(false);
+
+	type Attempt = { run: TeachRun; error?: undefined } | { run?: undefined; error: TeachError };
+	const attempt: Attempt = $derived.by(() => {
+		try {
+			return { run: runTeach(query, { dialect: dialect.current, tables }) };
+		} catch (e) {
+			if (e instanceof TeachError) return { error: e };
+			throw e;
+		}
+	});
+	// While you type, keep showing the last query that worked.
+	let lastGood = $state<TeachRun | null>(null);
+	$effect(() => {
+		if (attempt.run) lastGood = attempt.run;
+	});
+	const run = $derived(attempt.run ?? lastGood);
+
+	type Stage = { kind: Step['kind'] | 'result'; step?: Step };
+	const stages: Stage[] = $derived(
+		run
+			? [...run.steps.map((step) => ({ kind: step.kind, step })), { kind: 'result' as const }]
+			: []
+	);
+	let index = $state(0);
+	// Open at `start` once; afterwards keep the same kind of step when the query changes.
+	let startApplied = false;
+	let lastKind: Stage['kind'] = 'from';
+	$effect(() => {
+		const list = stages;
+		untrack(() => {
+			const wanted = !startApplied && start ? start : lastKind;
+			startApplied = true;
+			const i = list.findIndex((s) => s.kind === wanted);
+			index = i >= 0 ? i : Math.min(index, Math.max(0, list.length - 1));
+		});
+	});
+	const stage = $derived(stages[index]);
+	$effect(() => {
+		lastKind = stage?.kind ?? 'from';
+	});
+
+	const labels: Record<Stage['kind'], MessageKey> = {
+		from: 'step.from',
+		where: 'step.where',
+		select: 'step.select',
+		distinct: 'step.distinct',
+		orderBy: 'step.orderBy',
+		limit: 'step.limit',
+		result: 'step.result'
+	};
+
+	function explain(s: Stage, r: TeachRun): string[] {
+		const step = s.step;
+		if (!step) {
+			const n = r.result.rows.length;
+			const c = r.result.columns.length;
+			return [
+				n === 1 ? t(lang, 'step.explainResultOne', { c }) : t(lang, 'step.explainResult', { n, c })
+			];
+		}
+		switch (step.kind) {
+			case 'from':
+				return [
+					t(lang, 'step.explainFrom', { n: step.view.rows.length, table: r.stmt.from.table })
+				];
+			case 'where': {
+				const v = step.view.rows.map((x) => x.verdict);
+				const u = v.filter((x) => x === null).length;
+				const nt = v.filter((x) => x === true).length;
+				const nf = v.filter((x) => x === false).length;
+				const lines = [
+					t(lang, nt === 1 || nf === 1 ? 'step.explainWhereOne' : 'step.explainWhere', {
+						t: nt,
+						f: nf
+					})
+				];
+				if (u)
+					lines.push(
+						u === 1 ? t(lang, 'step.explainWhereNullOne') : t(lang, 'step.explainWhereNull', { u })
+					);
+				return lines;
+			}
+			case 'select':
+				return [
+					t(lang, 'step.explainSelect'),
+					...(r.stmt.items.some((i) => i.kind === 'star')
+						? [t(lang, 'step.explainSelectStar')]
+						: [])
+				];
+			case 'distinct': {
+				const d = step.view.rows.filter((x) => x.state === 'duplicate').length;
+				return [
+					d === 0
+						? t(lang, 'step.explainDistinctNone')
+						: d === 1
+							? t(lang, 'step.explainDistinctOne')
+							: t(lang, 'step.explainDistinct', { d })
+				];
+			}
+			case 'orderBy': {
+				const lines = [t(lang, 'step.explainOrder')];
+				if (step.view.columns.some((c) => c.extra)) lines.push(t(lang, 'step.explainOrderExtra'));
+				if (step.view.rows.some((x) => x.cells.some((c) => c === null)))
+					lines.push(t(lang, 'step.explainOrderNulls'));
+				return lines;
+			}
+			case 'limit': {
+				const lines: string[] = [];
+				if (r.stmt.offset) lines.push(t(lang, 'step.explainOffset', { o: r.stmt.offset }));
+				lines.push(
+					t(lang, 'step.explainLimit', { k: step.out.rows.length, n: step.view.rows.length })
+				);
+				return lines;
+			}
+		}
+	}
+
+	// The query split around the active clause, for highlighting.
+	const parts = $derived.by(() => {
+		const span = stage?.step?.span;
+		if (!run || !span || attempt.error) return null;
+		return {
+			before: query.slice(0, span.start),
+			active: query.slice(span.start, span.end),
+			after: query.slice(span.end)
+		};
+	});
+
+	// --- controls ---
+	let timer: ReturnType<typeof setInterval> | undefined;
+	function stop() {
+		playing = false;
+		clearInterval(timer);
+	}
+	function play() {
+		if (playing) return stop();
+		if (index >= stages.length - 1) index = 0;
+		playing = true;
+		timer = setInterval(() => {
+			if (index >= stages.length - 1) stop();
+			else index++;
+		}, 1700);
+	}
+
+	// --- editor ---
+	let host = $state<HTMLDivElement>();
+	let editor: SqlEditor | null = null;
+	let debounce: ReturnType<typeof setTimeout> | undefined;
+	async function startEditing() {
+		stop();
+		editing = true;
+		const { createSqlEditor } = await import('#lib/editor/codemirror.ts');
+		if (!host) return;
+		editor = createSqlEditor({
+			parent: host,
+			text: query,
+			dialect: dialect.current,
+			label: t(lang, 'sql.editorLabel'),
+			onRun: () => {},
+			onChange: (text) => {
+				clearTimeout(debounce);
+				debounce = setTimeout(() => (query = text), 250);
+			}
+		});
+		editor.view.focus();
+	}
+	function stopEditing() {
+		clearTimeout(debounce);
+		if (editor) query = editor.getText();
+		editor?.destroy();
+		editor = null;
+		editing = false;
+	}
+	function resetQuery() {
+		query = sql;
+		editor?.setText(sql);
+	}
+
+	onMount(() => {
+		if (matchMedia('(prefers-reduced-motion: reduce)').matches) duration = 0;
+		return () => {
+			stop();
+			editor?.destroy();
+		};
+	});
+</script>
+
+<div class="player panel">
+	<div class="query">
+		{#if editing}
+			<div class="editor" bind:this={host}></div>
+		{:else}
+			<pre class="sql"><code
+					>{#if parts}{parts.before}<mark>{parts.active}</mark
+						>{parts.after}{:else}{query}{/if}</code
+				></pre>
+		{/if}
+		{#if editable}
+			<div class="query-actions">
+				{#if editing}
+					<button onclick={stopEditing}>{t(lang, 'step.done')}</button>
+				{:else}
+					<button onclick={startEditing}>✎ {t(lang, 'step.edit')}</button>
+				{/if}
+				{#if query !== sql}
+					<button onclick={resetQuery}>{t(lang, 'step.reset')}</button>
+				{/if}
+			</div>
+		{/if}
+	</div>
+
+	{#if attempt.error}
+		{@const e = attempt.error}
+		<div class="problem" class:info={e.kind === 'unsupported'} role="status">
+			{#if e.kind === 'syntax'}
+				<strong>{t(lang, 'step.syntaxError')}:</strong> {e.message}
+			{:else if e.kind === 'unsupported'}
+				{t(lang, 'step.unsupported')} <span class="detail">({e.message})</span>
+			{:else}
+				<strong>{t(lang, 'step.runtimeError', { engine: dialectNames[dialect.current] })}:</strong>
+				<code>{e.message}</code>
+			{/if}
+		</div>
+	{/if}
+	{#if dialect.current === 'mysql'}
+		<p class="mysql">{t(lang, 'step.mysqlRules')}</p>
+	{/if}
+
+	{#if run && stage}
+		<nav class="stages" aria-label={t(lang, 'step.steps')}>
+			<ol>
+				{#each stages as s, i (s.kind)}
+					<li>
+						<button
+							class:active={i === index}
+							class:done={i < index}
+							aria-current={i === index ? 'step' : undefined}
+							onclick={() => {
+								stop();
+								index = i;
+							}}
+						>
+							{t(lang, labels[s.kind])}
+						</button>
+					</li>
+				{/each}
+			</ol>
+		</nav>
+
+		<div class="explain" aria-live="polite">
+			{#each explain(stage, run) as line, i (i)}<p>{line}</p>{/each}
+		</div>
+
+		<TableView
+			table={stage.step?.view ?? run.result}
+			caption={t(lang, labels[stage.kind])}
+			verdicts={stage.kind === 'where'}
+			{duration}
+		/>
+
+		<div class="controls">
+			<button onclick={() => (stop(), (index = Math.max(0, index - 1)))} disabled={index === 0}>
+				← <span class="visually-hidden">{t(lang, 'step.prev')}</span>
+			</button>
+			<button class="primary" onclick={play}>
+				{playing ? `❚❚ ${t(lang, 'step.pause')}` : `▶ ${t(lang, 'step.play')}`}
+			</button>
+			<button
+				onclick={() => (stop(), (index = Math.min(stages.length - 1, index + 1)))}
+				disabled={index === stages.length - 1}
+			>
+				<span class="visually-hidden">{t(lang, 'step.next')}</span> →
+			</button>
+			<span class="count">{index + 1} / {stages.length}</span>
+		</div>
+	{/if}
+</div>
+
+<style>
+	.player {
+		margin: 1.5rem 0;
+		padding: 0.85rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.7rem;
+	}
+	.query {
+		display: flex;
+		gap: 0.5rem;
+		align-items: flex-start;
+		flex-wrap: wrap;
+	}
+	.sql,
+	.editor {
+		flex: 1 1 20rem;
+		margin: 0;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		min-width: 0;
+	}
+	.sql {
+		padding: 0.55rem 0.75rem;
+		font: 0.95rem var(--mono);
+		white-space: pre-wrap;
+		background: var(--surface);
+	}
+	mark {
+		background: color-mix(in srgb, var(--accent) 22%, transparent);
+		color: inherit;
+		border-radius: 3px;
+		padding: 0.05rem 0.1rem;
+		outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+	}
+	.query-actions {
+		display: flex;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+	}
+	button {
+		font: 600 0.85rem var(--font);
+		padding: 0.35rem 0.75rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--surface);
+		color: var(--ink);
+		cursor: pointer;
+	}
+	button:hover:not(:disabled) {
+		border-color: var(--accent);
+	}
+	button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	button.primary {
+		background: var(--accent-fill);
+		border-color: var(--accent-fill);
+		color: var(--accent-ink);
+	}
+	.problem {
+		font-size: 0.9rem;
+		padding: 0.45rem 0.7rem;
+		border-left: 3px solid var(--critical);
+		background: color-mix(in srgb, var(--critical) 8%, transparent);
+	}
+	.problem.info {
+		border-left-color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 8%, transparent);
+	}
+	.detail {
+		color: var(--ink-2);
+	}
+	.mysql {
+		margin: 0;
+		font-size: 0.85rem;
+		color: var(--series-2-ink);
+	}
+	.stages ol {
+		list-style: none;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+		margin: 0;
+		padding: 0;
+	}
+	.stages li:not(:last-child)::after {
+		content: '→';
+		margin-left: 0.3rem;
+		color: var(--muted);
+	}
+	.stages button {
+		font: 700 0.78rem var(--mono);
+		padding: 0.25rem 0.55rem;
+	}
+	.stages button.done {
+		color: var(--ink-2);
+	}
+	.stages button.active {
+		background: var(--accent-fill);
+		border-color: var(--accent-fill);
+		color: var(--accent-ink);
+	}
+	.explain p {
+		margin: 0 0 0.25rem;
+	}
+	.controls {
+		display: flex;
+		gap: 0.4rem;
+		align-items: center;
+	}
+	.count {
+		margin-left: auto;
+		font-size: 0.85rem;
+		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+	}
+</style>

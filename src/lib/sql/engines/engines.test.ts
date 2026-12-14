@@ -154,3 +154,12 @@ describe('dialect notes hold in the real engines', () => {
 			expect((await engines[d].exec(full)).ok).toBe(true);
 	});
 });
+
+describe('textEquality note', () => {
+	it("'berlin' does not match 'Berlin' in either engine", async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			const r = await engines[d].exec("SELECT COUNT(*) FROM customers WHERE city = 'berlin'");
+			expect(r.ok && r.results[0].rows).toEqual([[0]]);
+		}
+	});
+});

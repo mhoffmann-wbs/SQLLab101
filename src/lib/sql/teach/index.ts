@@ -1,0 +1,4 @@
+export { runTeach, asStatementResult } from './run.ts';
+export type { Step, StepKind, StepTable, StepRow, StepColumn, TeachRun, RowState } from './run.ts';
+export { TeachError } from './lexer.ts';
+export { parse } from './parser.ts';
