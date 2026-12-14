@@ -161,6 +161,9 @@
 
 <style>
 	.wrap {
+		/* Positioned, so the visually hidden texts in the cells (absolute) are clipped here too and
+		   don't widen the page. */
+		position: relative;
 		width: fit-content;
 		max-width: 100%;
 		overflow: auto;

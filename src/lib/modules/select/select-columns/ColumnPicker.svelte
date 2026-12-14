@@ -60,6 +60,8 @@
 <style>
 	.picker {
 		display: grid;
+		/* minmax(0, …): a wide step table scrolls inside its player instead of widening the grid. */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.75rem;
 		margin: 1.5rem 0;
 	}

@@ -232,7 +232,13 @@ Learned in Phases 1–2 (use in the content):
       `creating-tables-reader-reviews`, `creating-tables-wishlists` (state goals that check a table's design
       through per-dialect catalog queries: PostgreSQL `pg_constraint` / `information_schema`, SQLite pragmas).
       Chapter tile art. Code blocks in content scroll instead of widening the page.
-- [ ] Chapter 13: modelling & normalisation + missions
+- [x] Chapter 13, 3 modules: modelling/{relationships, redundancy, normal-forms} (no engine changes: setup
+      scripts build `tags`/`book_tags`, a flat `sales_flat` and a `books_flat` table; Lessons for the schema
+      diagram's relationships and a 1NF/2NF/3NF before/after switch); missions `modelling-co-authors` (link
+      table, INSERT … SELECT) and `modelling-publishers` (a table per fact, ALTER TABLE … REFERENCES), state
+      goals with catalog checks. Chapter tile art. Fix: TableView's scroll wrapper is positioned, so the
+      visually hidden texts in its cells no longer widen narrow pages (joins/where step-throughs at W=500);
+      ColumnPicker's grid column can shrink (select-columns at W=500). All 186 pages measured at W=500.
 - [ ] Chapter 14: indexes & EXPLAIN + missions
 - [ ] Chapter 15: transactions + missions
 

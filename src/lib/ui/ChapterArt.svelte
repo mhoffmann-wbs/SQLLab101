@@ -86,6 +86,19 @@
 			tone="c3"
 			nulls={[0, 1, 2, 3].map((r): [number, number] => [r, 0])}
 		/>
+	{:else if chapter === 'modelling'}
+		<!-- two tables and the small link table between them -->
+		<TableArt x={14} cols={2} rows={4} cellW={30} />
+		<TableArt x={104} y={30} cols={2} rows={3} cellW={14} tone="c3" />
+		<TableArt x={166} cols={2} rows={4} cellW={30} tone="c2" />
+		{#each [[0, 0], [1, 2], [3, 1]] as [a, b], i (i)}
+			<path
+				class="line draw"
+				style="--d: {0.1 + i * 0.15}s"
+				d="M77,{36 + a * 17}L104,{54 + i * 17}M135,{54 + i * 17}L166,{36 + b * 17}"
+				pathLength="1"
+			/>
+		{/each}
 	{:else}
 		<TableArt />
 	{/if}
