@@ -368,6 +368,48 @@ export const features = {
 			en: 'PostgreSQL and SQLite share the ON CONFLICT syntax. MySQL uses ON DUPLICATE KEY UPDATE.',
 			de: 'PostgreSQL und SQLite teilen sich die Syntax ON CONFLICT. MySQL nutzt ON DUPLICATE KEY UPDATE.'
 		}
+	},
+	returning: {
+		title: {
+			en: 'Get the changed rows back (RETURNING)',
+			de: 'Geänderte Zeilen zurückbekommen (RETURNING)'
+		},
+		syntax: {
+			postgres: 'UPDATE books SET stock = 0 WHERE id = 3 RETURNING id, title',
+			sqlite: 'UPDATE books SET stock = 0 WHERE id = 3 RETURNING id, title',
+			mysql: '(no RETURNING: run a SELECT afterwards)'
+		},
+		note: {
+			en: 'PostgreSQL and SQLite can return the rows an INSERT, UPDATE or DELETE touched. MySQL has no RETURNING.',
+			de: 'PostgreSQL und SQLite können die Zeilen zurückgeben, die ein INSERT, UPDATE oder DELETE berührt hat. MySQL kennt kein RETURNING.'
+		}
+	},
+	updateCount: {
+		title: { en: 'Rows reported by UPDATE', de: 'Von UPDATE gemeldete Zeilen' },
+		syntax: {
+			postgres: 'UPDATE 3  (every row WHERE found)',
+			sqlite: '3 rows changed  (every row WHERE found)',
+			mysql: 'Rows matched: 3  Changed: 1  (only rows whose values change)'
+		},
+		note: {
+			en: 'If a row gets the value it already has, PostgreSQL and SQLite still count it. MySQL counts only rows whose values really change.',
+			de: 'Bekommt eine Zeile den Wert, den sie schon hat, zählen PostgreSQL und SQLite sie trotzdem. MySQL zählt nur Zeilen, deren Werte sich wirklich ändern.'
+		}
+	},
+	typeCheck: {
+		title: {
+			en: 'A value that doesn’t fit the column',
+			de: 'Ein Wert, der nicht zur Spalte passt'
+		},
+		syntax: {
+			postgres: "UPDATE books SET stock = 'many'  → error",
+			sqlite: "UPDATE books SET stock = 'many'  → stores the text 'many'",
+			mysql: "UPDATE books SET stock = 'many'  → error (strict mode)"
+		},
+		note: {
+			en: 'PostgreSQL and MySQL reject a value that can’t be converted to the column type, and round numbers to the column’s decimals. SQLite stores the value as it is.',
+			de: 'PostgreSQL und MySQL lehnen einen Wert ab, der sich nicht in den Spaltentyp umwandeln lässt, und runden Zahlen auf die Nachkommastellen der Spalte. SQLite speichert den Wert so, wie er ist.'
+		}
 	}
 } satisfies Record<string, DialectFeature>;
 

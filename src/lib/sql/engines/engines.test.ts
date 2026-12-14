@@ -262,3 +262,65 @@ describe('textEquality note', () => {
 		}
 	});
 });
+
+describe('changing data', () => {
+	const fresh = async () => {
+		for (const d of ['postgres', 'sqlite'] as const) await engines[d].reset(datasetScript(d));
+	};
+	const lastRows = async (d: 'postgres' | 'sqlite', sql: string) => {
+		const r = await engines[d].exec(sql);
+		if (!r.ok) throw new Error(`${d}: ${r.error}`);
+		return r.results.at(-1)!;
+	};
+
+	it('upsert: ON CONFLICT … DO UPDATE in both engines', async () => {
+		await fresh();
+		const sql =
+			"INSERT INTO categories (id, name) VALUES (1, 'Novels') ON CONFLICT (id) DO UPDATE SET name = excluded.name; SELECT name FROM categories WHERE id = 1";
+		for (const d of ['postgres', 'sqlite'] as const)
+			expect((await lastRows(d, sql)).rows).toEqual([['Novels']]);
+		await fresh();
+	});
+
+	it('autoId: each syntax numbers new rows', async () => {
+		const pg = await lastRows(
+			'postgres',
+			"CREATE TABLE t (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, x TEXT); INSERT INTO t (x) VALUES ('a'), ('b'); SELECT id FROM t"
+		);
+		const lite = await lastRows(
+			'sqlite',
+			"CREATE TABLE t (id INTEGER PRIMARY KEY, x TEXT); INSERT INTO t (x) VALUES ('a'), ('b'); SELECT id FROM t"
+		);
+		expect(pg.rows).toEqual([[1], [2]]);
+		expect(lite.rows).toEqual([[1], [2]]);
+		await fresh();
+	});
+
+	it('returning: both engines return the changed rows', async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			const r = await lastRows(d, 'UPDATE books SET stock = 0 WHERE id = 3 RETURNING id, title');
+			expect(r.rows).toEqual([[3, 'A Map of Tea']]);
+		}
+		await fresh();
+	});
+
+	it('updateCount: both engines count rows that keep their value', async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			const r = await lastRows(d, 'UPDATE books SET stock = stock WHERE id < 4');
+			expect(r.rowsAffected).toBe(3);
+		}
+		await fresh();
+	});
+
+	it('typeCheck: PostgreSQL rejects text in an integer column, SQLite stores it', async () => {
+		expect((await engines.postgres.exec("UPDATE books SET stock = 'many' WHERE id = 1")).ok).toBe(
+			false
+		);
+		const r = await lastRows(
+			'sqlite',
+			"UPDATE books SET stock = 'many' WHERE id = 1; SELECT stock FROM books WHERE id = 1"
+		);
+		expect(r.rows).toEqual([['many']]);
+		await fresh();
+	});
+});
