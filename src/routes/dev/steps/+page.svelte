@@ -29,6 +29,30 @@
 		sql="SELECT category_id, COUNT(*) AS n FROM books GROUP BY category_id HAVING COUNT(*) >= 3 ORDER BY n DESC"
 		start="groupBy"
 	/>
+	<h2>Scalar subquery</h2>
+	<StepPlayer
+		sql="SELECT title, price FROM books WHERE price > (SELECT AVG(price) FROM books)"
+		start="where"
+	/>
+	<h2>Correlated EXISTS</h2>
+	<StepPlayer
+		sql="SELECT name FROM customers c WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)"
+		start="where"
+	/>
+	<h2>CTE</h2>
+	<StepPlayer
+		sql="WITH per_customer AS (SELECT customer_id, COUNT(*) AS n FROM orders GROUP BY customer_id) SELECT c.name, p.n FROM customers c JOIN per_customer p ON p.customer_id = c.id WHERE p.n >= 3"
+	/>
+	<h2>UNION</h2>
+	<StepPlayer
+		sql="SELECT country FROM authors UNION SELECT country FROM customers ORDER BY country"
+		start="setop"
+	/>
+	<h2>EXCEPT</h2>
+	<StepPlayer
+		sql="SELECT country FROM customers EXCEPT SELECT country FROM authors"
+		start="setop"
+	/>
 	<h2>Per-dialect snippet</h2>
 	<StepPlayer
 		sql={{

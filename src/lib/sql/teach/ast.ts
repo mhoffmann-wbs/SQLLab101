@@ -1,5 +1,6 @@
-// AST of the teaching subset: one SELECT with joins, grouping, CASE, CAST and the common functions.
-// Subqueries, set operations, window functions and DML come in later chapters.
+// AST of the teaching subset: a query is an optional WITH list plus one SELECT, or several combined
+// with UNION / INTERSECT / EXCEPT. A SELECT has joins, grouping, CASE, CAST, the common functions and
+// subqueries (scalar, IN, EXISTS, derived tables). Window functions and DML come in later chapters.
 
 export type AggName = 'COUNT' | 'SUM' | 'AVG' | 'MIN' | 'MAX';
 
@@ -36,7 +37,16 @@ export type Expr =
 	/** MySQL's INTERVAL 7 DAY, only valid inside DATE_ADD / DATE_SUB. */
 	| { kind: 'interval'; value: Expr; unit: 'DAY' | 'MONTH' | 'YEAR' }
 	/** An aggregate; `arg` is missing for COUNT(*). `span` is its source text, for labels. */
-	| { kind: 'agg'; name: AggName; arg?: Expr; distinct: boolean; span: Span };
+	| { kind: 'agg'; name: AggName; arg?: Expr; distinct: boolean; span: Span }
+	/** A subquery used as one value: (SELECT MAX(price) FROM books). `span` includes the parentheses. */
+	| { kind: 'subquery'; query: Query; span: Span }
+	/** EXISTS (SELECT …); NOT EXISTS is a NOT around it. */
+	| { kind: 'exists'; query: Query; span: Span }
+	/** x [NOT] IN (SELECT …) */
+	| { kind: 'inQuery'; expr: Expr; query: Query; not: boolean; span: Span };
+
+/** The expression kinds that run a subquery. */
+export type SubqueryExpr = Extract<Expr, { kind: 'subquery' | 'exists' | 'inQuery' }>;
 
 export type BinaryOp =
 	'AND' | 'OR' | '=' | '<>' | '<' | '<=' | '>' | '>=' | '+' | '-' | '*' | '/' | '%' | '||';
@@ -58,8 +68,12 @@ export interface OrderItem {
 }
 
 export interface TableRef {
+	/** The table's name; for a derived table its alias (or '' without one). */
 	table: string;
 	alias?: string;
+	/** FROM (SELECT …) AS alias: a derived table, and where its parentheses are. */
+	subquery?: Query;
+	subquerySpan?: Span;
 }
 
 export type JoinType = 'inner' | 'left' | 'right' | 'full' | 'cross';
@@ -75,7 +89,8 @@ export interface Join extends TableRef {
 export interface SelectStmt {
 	distinct: boolean;
 	items: SelectItem[];
-	from: TableRef;
+	/** Missing in SELECT 1 + 1: one row without columns. */
+	from?: TableRef;
 	joins: Join[];
 	where?: Expr;
 	groupBy: Expr[];
@@ -89,6 +104,36 @@ export interface SelectStmt {
 	spans: Partial<
 		Record<'select' | 'from' | 'where' | 'groupBy' | 'having' | 'orderBy' | 'limit', Span>
 	>;
+}
+
+export interface Cte {
+	name: string;
+	/** WITH name (a, b) AS …: new names for the result columns. */
+	columns: string[];
+	query: Query;
+	/** `name AS (…)`, for highlighting. */
+	span: Span;
+}
+
+export type SetOpName = 'UNION' | 'INTERSECT' | 'EXCEPT';
+
+export interface SetOpLink {
+	op: SetOpName;
+	all: boolean;
+	/** The operator keyword(s), for highlighting. */
+	span: Span;
+}
+
+export interface Query {
+	with: Cte[];
+	/** One SELECT, or several combined: selects[i] ops[i] selects[i + 1]. */
+	selects: SelectStmt[];
+	ops: SetOpLink[];
+	/** ORDER BY / LIMIT of a compound query apply to the combined result. With one SELECT they sit in it. */
+	orderBy: OrderItem[];
+	limit?: number;
+	offset?: number;
+	spans: Partial<Record<'with' | 'orderBy' | 'limit', Span>>;
 }
 
 /** The direct sub-expressions of an expression. */
@@ -119,12 +164,22 @@ export function children(e: Expr): Expr[] {
 			return [e.value];
 		case 'agg':
 			return e.arg ? [e.arg] : [];
+		case 'inQuery':
+			return [e.expr];
 		default:
 			return [];
 	}
 }
 
-/** Every aggregate in an expression (not looking inside aggregates). */
+/** Every subquery in an expression (not looking inside subqueries). */
+export function subqueriesIn(e: Expr | undefined): SubqueryExpr[] {
+	if (!e) return [];
+	if (e.kind === 'subquery' || e.kind === 'exists') return [e];
+	if (e.kind === 'inQuery') return [e, ...subqueriesIn(e.expr)];
+	return children(e).flatMap(subqueriesIn);
+}
+
+/** Every aggregate in an expression (not looking inside aggregates or subqueries). */
 export function aggregatesIn(e: Expr | undefined): Extract<Expr, { kind: 'agg' }>[] {
 	if (!e) return [];
 	if (e.kind === 'agg') return [e];

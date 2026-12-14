@@ -4,12 +4,16 @@ import type {
 	AggName,
 	BinaryOp,
 	CastType,
+	Cte,
 	Expr,
 	Join,
 	JoinType,
 	OrderItem,
+	Query,
 	SelectItem,
 	SelectStmt,
+	SetOpLink,
+	SetOpName,
 	Span,
 	TableRef
 } from './ast.ts';
@@ -17,12 +21,9 @@ import { TeachError, tokenize, type Token } from './lexer.ts';
 
 /** Clauses that are valid SQL but come in later chapters. */
 const LATER: Record<string, string> = {
-	UNION: 'UNION',
-	INTERSECT: 'INTERSECT',
-	EXCEPT: 'EXCEPT',
-	WITH: 'WITH',
 	OVER: 'window functions',
-	EXISTS: 'EXISTS',
+	RECURSIVE: 'recursive queries',
+	LATERAL: 'LATERAL',
 	INSERT: 'INSERT',
 	UPDATE: 'UPDATE',
 	DELETE: 'DELETE',
@@ -74,6 +75,13 @@ const RESERVED = new Set([
 	'ELSE',
 	'END',
 	'CAST',
+	'UNION',
+	'INTERSECT',
+	'EXCEPT',
+	'WITH',
+	'EXISTS',
+	'ANY',
+	'SOME',
 	...Object.keys(LATER)
 ]);
 
@@ -100,7 +108,7 @@ const TYPES: Record<string, CastType['base']> = {
 	DATE: 'date'
 };
 
-export function parse(sql: string): SelectStmt {
+export function parse(sql: string): Query {
 	const tokens = tokenize(sql);
 	let pos = 0;
 
@@ -146,6 +154,18 @@ export function parse(sql: string): SelectStmt {
 		return Number(next().value);
 	}
 
+	/** At "(" followed by SELECT or WITH. */
+	function startsQuery(): boolean {
+		return isOp('(') && (isWord('SELECT', 1) || isWord('WITH', 1));
+	}
+	/** ( query ), returning the query and the span including the parentheses. */
+	function subquery(): { query: Query; span: Span } {
+		const start = expectOp('(').start;
+		const q = query();
+		expectOp(')');
+		return { query: q, span: { start, end: lastEnd() } };
+	}
+
 	// --- expressions ---
 	function expr(): Expr {
 		return or();
@@ -179,6 +199,9 @@ export function parse(sql: string): SelectStmt {
 		if (t.type === 'op' && ['=', '<>', '!=', '<', '<=', '>', '>='].includes(t.value)) {
 			next();
 			const op = (t.value === '!=' ? '<>' : t.value) as BinaryOp;
+			if (isWord('ANY') || isWord('ALL') || isWord('SOME')) {
+				unsupported(`The visualiser can't show ${peek().value} (…) yet; use IN, MIN or MAX`);
+			}
 			return { kind: 'binary', op, left, right: concat() };
 		}
 		if (isWord('IS')) {
@@ -198,8 +221,11 @@ export function parse(sql: string): SelectStmt {
 		}
 		if (isWord('IN')) {
 			next();
+			if (startsQuery()) {
+				const { query: q, span } = subquery();
+				return { kind: 'inQuery', expr: left, query: q, not: negated, span };
+			}
 			expectOp('(');
-			if (isWord('SELECT')) unsupported("The visualiser can't show subqueries yet");
 			const list = [concat()];
 			while (isOp(',')) {
 				next();
@@ -309,9 +335,9 @@ export function parse(sql: string): SelectStmt {
 			next();
 			return { kind: 'literal', value: t.value };
 		}
+		if (startsQuery()) return { kind: 'subquery', ...subquery() };
 		if (isOp('(')) {
 			next();
-			if (isWord('SELECT')) unsupported("The visualiser can't show subqueries yet", t);
 			const inner = expr();
 			expectOp(')');
 			return inner;
@@ -327,6 +353,12 @@ export function parse(sql: string): SelectStmt {
 					return (next(), { kind: 'literal', value: false });
 				case 'CASE':
 					return caseExpr();
+				case 'EXISTS': {
+					next();
+					if (!startsQuery()) fail('EXISTS needs a subquery in parentheses: EXISTS (SELECT …)');
+					const { query: q, span } = subquery();
+					return { kind: 'exists', query: q, span: { start: t.start, end: span.end } };
+				}
 				case 'CAST': {
 					next();
 					expectOp('(');
@@ -434,139 +466,34 @@ export function parse(sql: string): SelectStmt {
 	}
 
 	// --- statement ---
-	const spans: SelectStmt['spans'] = {};
-	if (peek().type === 'word' && LATER[peek().value]) later(peek());
-	const selectTok = expectWord('SELECT');
-	let distinct = false;
-	if (isWord('DISTINCT')) {
-		next();
-		distinct = true;
-	} else if (isWord('ALL')) next();
-
-	const items: SelectItem[] = [];
-	do {
-		if (items.length) next(); // the comma
-		const start = peek().start;
-		if (isOp('*')) {
-			next();
-			items.push({ kind: 'star', span: { start, end: lastEnd() } });
-			continue;
-		}
-		if ((peek().type === 'word' || peek().type === 'quoted') && isOp('.', 1) && isOp('*', 2)) {
-			const table = name();
-			next();
-			next();
-			items.push({ kind: 'star', table, span: { start, end: lastEnd() } });
-			continue;
-		}
-		const e = expr();
-		let alias: string | undefined;
+	function alias(): string | undefined {
 		if (isWord('AS')) {
 			next();
-			alias = name();
-		} else if (
-			peek().type === 'quoted' ||
-			(peek().type === 'word' && !RESERVED.has(peek().value))
-		) {
-			alias = name();
+			return name();
 		}
-		items.push({ kind: 'expr', expr: e, alias, span: { start, end: lastEnd() } });
-	} while (isOp(','));
-	spans.select = { start: selectTok.start, end: lastEnd() };
-
-	if (!isWord('FROM')) {
-		if (peek().type === 'eof' || isOp(';')) {
-			unsupported('The visualiser needs a FROM clause');
+		if (peek().type === 'quoted' || (peek().type === 'word' && !RESERVED.has(peek().value))) {
+			return name();
 		}
-		fail(`Expected FROM or a comma here, found “${peek().raw}”`);
+		return undefined;
 	}
-	const fromTok = next();
+
 	function tableRef(): TableRef {
+		if (startsQuery()) {
+			const { query: q, span } = subquery();
+			const a = alias();
+			return { table: a ?? '', alias: a, subquery: q, subquerySpan: span };
+		}
+		if (peek().type === 'word' && LATER[peek().value]) later(peek());
 		const table = name();
-		let alias: string | undefined;
-		if (isWord('AS')) {
-			next();
-			alias = name();
-		} else if (
-			peek().type === 'quoted' ||
-			(peek().type === 'word' && !RESERVED.has(peek().value))
-		) {
-			alias = name();
-		}
-		return { table, alias };
-	}
-	const from = tableRef();
-	spans.from = { start: fromTok.start, end: lastEnd() };
-
-	const joins: Join[] = [];
-	for (;;) {
-		const start = peek().start;
-		if (isOp(',')) {
-			next();
-			joins.push({ ...tableRef(), type: 'cross', comma: true, span: { start, end: lastEnd() } });
-			continue;
-		}
-		if (isWord('NATURAL')) unsupported("The visualiser can't show NATURAL JOIN; write JOIN … ON");
-		let type: JoinType | undefined;
-		if (isWord('JOIN')) type = 'inner';
-		else if (isWord('INNER')) type = 'inner';
-		else if (isWord('LEFT')) type = 'left';
-		else if (isWord('RIGHT')) type = 'right';
-		else if (isWord('FULL')) type = 'full';
-		else if (isWord('CROSS')) type = 'cross';
-		if (!type) break;
-		if (!isWord('JOIN')) {
-			next();
-			if (isWord('OUTER')) {
-				if (type === 'inner' || type === 'cross') fail('OUTER goes with LEFT, RIGHT or FULL');
-				next();
-			}
-		}
-		expectWord('JOIN');
-		const ref = tableRef();
-		let on: Expr | undefined;
-		if (type !== 'cross') {
-			if (isWord('USING')) unsupported("The visualiser can't show USING yet; write ON a.x = b.x");
-			expectWord('ON');
-			on = expr();
-		}
-		joins.push({ ...ref, type, on, span: { start, end: lastEnd() } });
+		return { table, alias: alias() };
 	}
 
-	let where: Expr | undefined;
-	if (isWord('WHERE')) {
-		const start = next().start;
-		where = expr();
-		spans.where = { start, end: lastEnd() };
-	}
-
-	const groupBy: Expr[] = [];
-	const groupSpans: Span[] = [];
-	if (isWord('GROUP')) {
+	function orderBy(): { items: OrderItem[]; span: Span } {
 		const start = next().start;
 		expectWord('BY');
+		const items: OrderItem[] = [];
 		do {
-			if (groupBy.length) next();
-			const itemStart = peek().start;
-			groupBy.push(expr());
-			groupSpans.push({ start: itemStart, end: lastEnd() });
-		} while (isOp(','));
-		spans.groupBy = { start, end: lastEnd() };
-	}
-
-	let having: Expr | undefined;
-	if (isWord('HAVING')) {
-		const start = next().start;
-		having = expr();
-		spans.having = { start, end: lastEnd() };
-	}
-
-	const orderBy: OrderItem[] = [];
-	if (isWord('ORDER')) {
-		const start = next().start;
-		expectWord('BY');
-		do {
-			if (orderBy.length) next();
+			if (items.length) next();
 			const e = expr();
 			let desc = false;
 			if (isWord('DESC')) {
@@ -581,45 +508,243 @@ export function parse(sql: string): SelectStmt {
 				else fail('Expected FIRST or LAST after NULLS');
 				next();
 			}
-			orderBy.push({ expr: e, desc, nulls });
+			items.push({ expr: e, desc, nulls });
 		} while (isOp(','));
-		spans.orderBy = { start, end: lastEnd() };
+		return { items, span: { start, end: lastEnd() } };
 	}
 
-	let limit: number | undefined;
-	let offset: number | undefined;
-	if (isWord('LIMIT')) {
+	function limit(): { limit: number; offset?: number; span: Span } {
 		const start = next().start;
-		limit = wholeNumber('LIMIT');
+		const n = wholeNumber('LIMIT');
 		if (isOp(',')) {
 			unsupported('LIMIT offset, count is MySQL/SQLite shorthand; write LIMIT count OFFSET offset');
 		}
+		let offset: number | undefined;
 		if (isWord('OFFSET')) {
 			next();
 			offset = wholeNumber('OFFSET');
 		}
-		spans.limit = { start, end: lastEnd() };
+		return { limit: n, offset, span: { start, end: lastEnd() } };
 	}
 
+	/** SELECT … FROM … WHERE … GROUP BY … HAVING …, without ORDER BY / LIMIT. */
+	function selectCore(): SelectStmt {
+		const spans: SelectStmt['spans'] = {};
+		if (peek().type === 'word' && LATER[peek().value]) later(peek());
+		const selectTok = expectWord('SELECT');
+		let distinct = false;
+		if (isWord('DISTINCT')) {
+			next();
+			distinct = true;
+		} else if (isWord('ALL')) next();
+
+		const items: SelectItem[] = [];
+		do {
+			if (items.length) next(); // the comma
+			const start = peek().start;
+			if (isOp('*')) {
+				next();
+				items.push({ kind: 'star', span: { start, end: lastEnd() } });
+				continue;
+			}
+			if ((peek().type === 'word' || peek().type === 'quoted') && isOp('.', 1) && isOp('*', 2)) {
+				const table = name();
+				next();
+				next();
+				items.push({ kind: 'star', table, span: { start, end: lastEnd() } });
+				continue;
+			}
+			const e = expr();
+			items.push({ kind: 'expr', expr: e, alias: alias(), span: { start, end: lastEnd() } });
+		} while (isOp(','));
+		spans.select = { start: selectTok.start, end: lastEnd() };
+
+		let from: TableRef | undefined;
+		const joins: Join[] = [];
+		if (isWord('FROM')) {
+			const fromTok = next();
+			from = tableRef();
+			spans.from = { start: fromTok.start, end: lastEnd() };
+			for (;;) {
+				const start = peek().start;
+				if (isOp(',')) {
+					next();
+					joins.push({
+						...tableRef(),
+						type: 'cross',
+						comma: true,
+						span: { start, end: lastEnd() }
+					});
+					continue;
+				}
+				if (isWord('NATURAL')) {
+					unsupported("The visualiser can't show NATURAL JOIN; write JOIN … ON");
+				}
+				let type: JoinType | undefined;
+				if (isWord('JOIN')) type = 'inner';
+				else if (isWord('INNER')) type = 'inner';
+				else if (isWord('LEFT')) type = 'left';
+				else if (isWord('RIGHT')) type = 'right';
+				else if (isWord('FULL')) type = 'full';
+				else if (isWord('CROSS')) type = 'cross';
+				if (!type) break;
+				if (!isWord('JOIN')) {
+					next();
+					if (isWord('OUTER')) {
+						if (type === 'inner' || type === 'cross') fail('OUTER goes with LEFT, RIGHT or FULL');
+						next();
+					}
+				}
+				expectWord('JOIN');
+				const ref = tableRef();
+				let on: Expr | undefined;
+				if (type !== 'cross') {
+					if (isWord('USING')) {
+						unsupported("The visualiser can't show USING yet; write ON a.x = b.x");
+					}
+					expectWord('ON');
+					on = expr();
+				}
+				joins.push({ ...ref, type, on, span: { start, end: lastEnd() } });
+			}
+		} else if (!isQueryEnd() && !isWord('WHERE')) {
+			fail(`Expected FROM or a comma here, found “${peek().raw}”`);
+		}
+
+		let where: Expr | undefined;
+		if (isWord('WHERE')) {
+			const start = next().start;
+			where = expr();
+			spans.where = { start, end: lastEnd() };
+		}
+
+		const groupBy: Expr[] = [];
+		const groupSpans: Span[] = [];
+		if (isWord('GROUP')) {
+			const start = next().start;
+			expectWord('BY');
+			do {
+				if (groupBy.length) next();
+				const itemStart = peek().start;
+				groupBy.push(expr());
+				groupSpans.push({ start: itemStart, end: lastEnd() });
+			} while (isOp(','));
+			spans.groupBy = { start, end: lastEnd() };
+		}
+
+		let having: Expr | undefined;
+		if (isWord('HAVING')) {
+			const start = next().start;
+			having = expr();
+			spans.having = { start, end: lastEnd() };
+		}
+
+		return {
+			distinct,
+			items,
+			from,
+			joins,
+			where,
+			groupBy,
+			groupSpans,
+			having,
+			orderBy: [],
+			spans
+		};
+	}
+
+	/** Where a SELECT without FROM may end. */
+	function isQueryEnd(): boolean {
+		const t = peek();
+		return (
+			t.type === 'eof' ||
+			isOp(';') ||
+			isOp(')') ||
+			['UNION', 'INTERSECT', 'EXCEPT', 'ORDER', 'LIMIT', 'GROUP', 'HAVING'].includes(
+				t.type === 'word' ? t.value : ''
+			)
+		);
+	}
+
+	/** [WITH …] SELECT … [UNION|INTERSECT|EXCEPT [ALL] SELECT …]… [ORDER BY …] [LIMIT …] */
+	function query(): Query {
+		const ctes: Cte[] = [];
+		const spans: Query['spans'] = {};
+		if (isWord('WITH')) {
+			const start = next().start;
+			if (isWord('RECURSIVE')) later(peek());
+			do {
+				if (ctes.length) next();
+				const cteStart = peek().start;
+				const cteName = name();
+				const columns: string[] = [];
+				if (isOp('(')) {
+					next();
+					columns.push(name());
+					while (isOp(',')) {
+						next();
+						columns.push(name());
+					}
+					expectOp(')');
+				}
+				expectWord('AS');
+				if (!startsQuery()) fail('Expected ( SELECT … ) after AS');
+				const { query: q } = subquery();
+				ctes.push({ name: cteName, columns, query: q, span: { start: cteStart, end: lastEnd() } });
+			} while (isOp(','));
+			spans.with = { start, end: lastEnd() };
+		}
+		if (isOp('(') && isWord('SELECT', 1)) {
+			unsupported("The visualiser can't show a SELECT in parentheses here; remove the parentheses");
+		}
+		const selects = [selectCore()];
+		const ops: SetOpLink[] = [];
+		while (isWord('UNION') || isWord('INTERSECT') || isWord('EXCEPT')) {
+			const t = next();
+			let all = false;
+			if (isWord('ALL')) {
+				next();
+				all = true;
+			} else if (isWord('DISTINCT')) next();
+			ops.push({ op: t.value as SetOpName, all, span: { start: t.start, end: lastEnd() } });
+			if (isOp('(')) {
+				unsupported(
+					"The visualiser can't show a SELECT in parentheses here; remove the parentheses"
+				);
+			}
+			selects.push(selectCore());
+		}
+		const q: Query = { with: ctes, selects, ops, orderBy: [], spans };
+		const single = selects.length === 1 ? selects[0] : undefined;
+		if (isWord('ORDER')) {
+			const o = orderBy();
+			if (single) {
+				single.orderBy = o.items;
+				single.spans.orderBy = o.span;
+			} else {
+				q.orderBy = o.items;
+				q.spans.orderBy = o.span;
+			}
+		}
+		if (isWord('LIMIT')) {
+			const l = limit();
+			const target = single ?? q;
+			target.limit = l.limit;
+			target.offset = l.offset;
+			if (single) single.spans.limit = l.span;
+			else q.spans.limit = l.span;
+		}
+		return q;
+	}
+
+	const result = query();
 	if (isOp(';')) next();
 	if (peek().type !== 'eof') {
 		if (peek().type === 'word' && LATER[peek().value]) later(peek());
-		if (isWord('SELECT')) unsupported('The visualiser shows one query at a time');
+		if (isWord('SELECT') || isWord('WITH')) {
+			unsupported('The visualiser shows one query at a time');
+		}
 		fail(`Unexpected “${peek().raw}”`);
 	}
-
-	return {
-		distinct,
-		items,
-		from,
-		joins,
-		where,
-		groupBy,
-		groupSpans,
-		having,
-		orderBy,
-		limit,
-		offset,
-		spans
-	};
+	return result;
 }

@@ -282,6 +282,81 @@ export const features = {
 			de: 'MySQL kennt kein FULL OUTER JOIN. Stattdessen verbindest du einen LEFT und einen RIGHT JOIN mit UNION. SQLite kann es seit Version 3.39.'
 		}
 	},
+	scalarSubqueryRows: {
+		title: {
+			en: 'A subquery as a value returns several rows',
+			de: 'Unterabfrage als Wert liefert mehrere Zeilen'
+		},
+		syntax: {
+			postgres: 'WHERE price = (SELECT price FROM books WHERE stock = 0)  -- error',
+			sqlite: 'WHERE price = (SELECT price FROM books WHERE stock = 0)  -- first row',
+			mysql: 'WHERE price = (SELECT price FROM books WHERE stock = 0)  -- error'
+		},
+		note: {
+			en: 'A subquery used as one value must give at most one row. PostgreSQL and MySQL report an error otherwise; SQLite quietly takes the first row, so a mistake can go unnoticed. Use IN for a list.',
+			de: 'Eine Unterabfrage, die als ein Wert dient, darf höchstens eine Zeile liefern. PostgreSQL und MySQL melden sonst einen Fehler; SQLite nimmt stillschweigend die erste Zeile, ein Fehler bleibt so leicht unbemerkt. Für eine Liste nimm IN.'
+		}
+	},
+	derivedAlias: {
+		title: { en: 'Name for a subquery in FROM', de: 'Name für eine Unterabfrage in FROM' },
+		syntax: {
+			postgres: 'FROM (SELECT …) AS t  -- the name is optional',
+			sqlite: 'FROM (SELECT …) AS t  -- the name is optional',
+			mysql: 'FROM (SELECT …) AS t  -- the name is required'
+		},
+		note: {
+			en: 'MySQL requires a name (alias) for every subquery in FROM. PostgreSQL (since version 16) and SQLite allow leaving it out. Always giving one works everywhere.',
+			de: 'MySQL verlangt für jede Unterabfrage in FROM einen Namen (Alias). PostgreSQL (seit Version 16) und SQLite erlauben, ihn wegzulassen. Wer immer einen vergibt, ist überall richtig.'
+		}
+	},
+	inSubqueryLimit: {
+		title: { en: 'LIMIT inside IN (SELECT …)', de: 'LIMIT in IN (SELECT …)' },
+		syntax: {
+			postgres: 'WHERE id IN (SELECT book_id FROM order_items LIMIT 3)',
+			sqlite: 'WHERE id IN (SELECT book_id FROM order_items LIMIT 3)',
+			mysql: 'WHERE id IN (SELECT book_id FROM (SELECT book_id FROM order_items LIMIT 3) AS t)'
+		},
+		note: {
+			en: 'MySQL refuses LIMIT in a subquery after IN. Wrapping the limited query in a derived table works around it.',
+			de: 'MySQL lehnt LIMIT in einer Unterabfrage nach IN ab. Packst du die begrenzte Abfrage in eine abgeleitete Tabelle, geht es.'
+		}
+	},
+	setOpPrecedence: {
+		title: { en: 'UNION and INTERSECT in one query', de: 'UNION und INTERSECT in einer Abfrage' },
+		syntax: {
+			postgres: 'a UNION b INTERSECT c  -- a UNION (b INTERSECT c)',
+			sqlite: 'a UNION b INTERSECT c  -- (a UNION b) INTERSECT c',
+			mysql: 'a UNION b INTERSECT c  -- a UNION (b INTERSECT c)'
+		},
+		note: {
+			en: 'PostgreSQL and MySQL do INTERSECT first, like × before +. SQLite simply goes from left to right. The same query can give different results.',
+			de: 'PostgreSQL und MySQL rechnen INTERSECT zuerst, wie Punkt vor Strich. SQLite geht einfach von links nach rechts. Dieselbe Abfrage kann so verschiedene Ergebnisse liefern.'
+		}
+	},
+	setOpAll: {
+		title: { en: 'INTERSECT ALL and EXCEPT ALL', de: 'INTERSECT ALL und EXCEPT ALL' },
+		syntax: {
+			postgres: 'a EXCEPT ALL b',
+			sqlite: '-- only UNION ALL; no INTERSECT ALL / EXCEPT ALL',
+			mysql: 'a EXCEPT ALL b'
+		},
+		note: {
+			en: 'With ALL, duplicates count. PostgreSQL and MySQL (since 8.0.31) have it for all three operators; SQLite only has UNION ALL.',
+			de: 'Mit ALL zählen Duplikate mit. PostgreSQL und MySQL (seit 8.0.31) kennen das für alle drei Operatoren; SQLite nur UNION ALL.'
+		}
+	},
+	unionTypes: {
+		title: { en: 'Mixing types in UNION', de: 'Typen mischen bei UNION' },
+		syntax: {
+			postgres: 'SELECT name … UNION SELECT born_year …  -- error',
+			sqlite: 'SELECT name … UNION SELECT born_year …  -- works',
+			mysql: 'SELECT name … UNION SELECT born_year …  -- works'
+		},
+		note: {
+			en: 'PostgreSQL wants the same kind of value in each column of a UNION: text with text, numbers with numbers. SQLite and MySQL accept a mix. Cast if you really mean it: CAST(born_year AS TEXT).',
+			de: 'PostgreSQL will in jeder Spalte eines UNION dieselbe Art von Wert: Text zu Text, Zahl zu Zahl. SQLite und MySQL akzeptieren eine Mischung. Wenn du es wirklich willst, wandle um: CAST(born_year AS TEXT).'
+		}
+	},
 	upsert: {
 		title: { en: 'Insert or update (upsert)', de: 'Einfügen oder aktualisieren (Upsert)' },
 		syntax: {

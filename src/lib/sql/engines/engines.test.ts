@@ -202,6 +202,44 @@ describe('dialect notes hold in the real engines', () => {
 		expect(compareResults(pg, lite, { ordered: true })).toBeNull();
 	});
 
+	it('scalarSubqueryRows: error in PostgreSQL, first row in SQLite', async () => {
+		const sql = 'SELECT title FROM books WHERE price = (SELECT price FROM books WHERE stock = 0)';
+		expect((await engines.postgres.exec(sql)).ok).toBe(false);
+		expect(await first('sqlite', sql)).toEqual([['A Map of Tea']]);
+	});
+
+	it('derivedAlias and inSubqueryLimit: both accepted by PostgreSQL and SQLite', async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			expect(await first(d, 'SELECT COUNT(*) FROM (SELECT DISTINCT country FROM authors)')).toEqual(
+				[[7]]
+			);
+			const limited = await first(
+				d,
+				'SELECT COUNT(*) FROM books WHERE id IN (SELECT book_id FROM order_items LIMIT 3)'
+			);
+			expect(limited[0][0]).toBeGreaterThan(0);
+		}
+	});
+
+	it('setOpPrecedence: INTERSECT first in PostgreSQL, left to right in SQLite', async () => {
+		const sql =
+			"SELECT COUNT(*) FROM (SELECT country FROM authors UNION SELECT country FROM customers INTERSECT SELECT 'UK') AS t";
+		expect(await first('postgres', sql)).toEqual([[7]]);
+		expect(await first('sqlite', sql)).toEqual([[1]]);
+	});
+
+	it('setOpAll: EXCEPT ALL in PostgreSQL only', async () => {
+		const sql = 'SELECT country FROM customers EXCEPT ALL SELECT country FROM authors';
+		expect(await first('postgres', sql)).toHaveLength(7);
+		expect((await engines.sqlite.exec(sql)).ok).toBe(false);
+	});
+
+	it('unionTypes: PostgreSQL rejects text UNION integer, SQLite mixes', async () => {
+		const sql = 'SELECT name FROM authors UNION SELECT born_year FROM authors';
+		expect((await engines.postgres.exec(sql)).ok).toBe(false);
+		expect(await first('sqlite', sql)).toHaveLength(16);
+	});
+
 	it('stringAgg and fullJoin work as written', async () => {
 		expect((await engines.postgres.exec("SELECT STRING_AGG(name, ', ') FROM categories")).ok).toBe(
 			true

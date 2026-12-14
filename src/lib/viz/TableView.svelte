@@ -1,9 +1,11 @@
 <!--
 	One table of a query step (see sql/teach): rows keyed by their stable id, so filtering and sorting
 	animate. Row states: kept / dropped (faded, struck through) / duplicate (faded, points to the first row) /
-	padded (an outer join kept it and filled NULLs). Rows with a `group` get a leading group column.
-	Column marks: used (read by the clause), computed (new), extra (only a sort key), table (joins: a coloured
-	top border per source table).
+	padded (an outer join kept it and filled NULLs) / lookup (INTERSECT / EXCEPT only compare against it).
+	Rows with a `group` get a leading group column, rows with a `source` (set operations) a leading
+	column with the number of the query they come from.
+	Column marks: used (read by the clause), computed (new), extra (only a sort key), sub (what a subquery
+	gave per row), table (joins: a coloured top border per source table).
 -->
 <script lang="ts">
 	import { flip } from 'svelte/animate';
@@ -25,6 +27,7 @@
 	let { table, caption, verdicts = false, duration = 400, maxHeight = '26rem' }: Props = $props();
 	const lang = $derived(currentLang());
 	const grouped = $derived(table.rows.some((r) => r.group !== undefined));
+	const sourced = $derived(table.rows.some((r) => r.source !== undefined));
 	// Joins: one colour per source table, in the order the tables appear.
 	const tables = $derived([
 		...new Set(table.columns.map((c) => c.table).filter((x) => x !== undefined))
@@ -43,13 +46,14 @@
 			<tr>
 				{#if verdicts}<th scope="col" class="verdict-col">{t(lang, 'table.verdict')}</th>{/if}
 				{#if grouped}<th scope="col" class="group-col">{t(lang, 'table.group')}</th>{/if}
+				{#if sourced}<th scope="col" class="group-col">{t(lang, 'table.source')}</th>{/if}
 				{#each table.columns as c, i (i)}
 					<th
 						scope="col"
 						class:num={c.kind === 'number'}
 						class:used={c.used}
 						class:computed={c.computed}
-						class:extra={c.extra}
+						class:extra={c.extra || c.sub}
 						class:from-table={c.table !== undefined}
 						style:--tc={tableColour(c.table)}
 					>
@@ -60,6 +64,7 @@
 							</small>{/if}
 						{c.name}
 						{#if c.extra}<small>{t(lang, 'table.sortKey')}</small>
+						{:else if c.sub}<small>{t(lang, 'table.subquery')}</small>
 						{:else if c.computed}<small>{t(lang, 'table.new')}</small>
 						{:else if c.used}<small>{t(lang, 'table.read')}</small>{/if}
 					</th>
@@ -78,6 +83,14 @@
 							{#if row.group !== undefined}<span class="group-badge">{row.group + 1}</span>{/if}
 						</td>
 					{/if}
+					{#if sourced}
+						<td
+							class="group-col"
+							style:--gc={groupColour(row.source === undefined ? undefined : row.source - 1)}
+						>
+							{#if row.source !== undefined}<span class="group-badge">{row.source}</span>{/if}
+						</td>
+					{/if}
 					{#if verdicts}
 						<td class="verdict-col">
 							<span class="verdict v-{String(row.verdict)}">
@@ -92,7 +105,7 @@
 							class:null={cell === null}
 							class:used={col.used}
 							class:computed={col.computed}
-							class:extra={col.extra}
+							class:extra={col.extra || col.sub}
 						>
 							{formatCell(cell, col.decimals)}
 						</td>
@@ -102,12 +115,14 @@
 						<td class="tag">{t(lang, 'table.duplicateOf', { n })}</td>
 					{:else if row.state === 'padded'}
 						<td class="tag">{t(lang, 'table.padded')}</td>
+					{:else if row.state === 'lookup'}
+						<td class="tag">{t(lang, 'table.lookup')}</td>
 					{:else if row.state === 'dropped'}
 						<td class="tag"><span class="visually-hidden">{t(lang, 'table.dropped')}</span></td>
 					{/if}
 				</tr>
 			{:else}
-				<tr><td class="empty" colspan={table.columns.length + 2}>{t(lang, 'table.empty')}</td></tr>
+				<tr><td class="empty" colspan={table.columns.length + 3}>{t(lang, 'table.empty')}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -187,6 +202,10 @@
 		color: var(--muted);
 		text-decoration: line-through;
 		text-decoration-color: var(--ink-2);
+	}
+	tr.lookup td:not(.tag):not(.group-col) {
+		color: var(--ink-2);
+		font-style: italic;
 	}
 	.tag {
 		font: 0.78rem var(--font);

@@ -21,7 +21,7 @@ function teachError(fn: () => unknown): TeachError {
 describe('parser', () => {
 	it('records where each clause is', () => {
 		const sql = 'SELECT title FROM books WHERE price < 15 ORDER BY price LIMIT 3';
-		const { spans } = parse(sql);
+		const { spans } = parse(sql).selects[0];
 		expect(sql.slice(spans.select!.start, spans.select!.end)).toBe('SELECT title');
 		expect(sql.slice(spans.from!.start, spans.from!.end)).toBe('FROM books');
 		expect(sql.slice(spans.where!.start, spans.where!.end)).toBe('WHERE price < 15');
@@ -30,7 +30,7 @@ describe('parser', () => {
 	});
 
 	it('binds AND tighter than OR, and NOT looser than comparisons', () => {
-		const w = parse('SELECT * FROM t WHERE a = 1 OR b = 2 AND NOT c = 3').where!;
+		const w = parse('SELECT * FROM t WHERE a = 1 OR b = 2 AND NOT c = 3').selects[0].where!;
 		expect(w).toMatchObject({
 			kind: 'binary',
 			op: 'OR',
@@ -40,10 +40,9 @@ describe('parser', () => {
 
 	it('reports clauses from later chapters as unsupported, not as errors', () => {
 		for (const sql of [
-			'SELECT * FROM books WHERE id IN (SELECT book_id FROM order_items)',
-			'SELECT title FROM books UNION SELECT name FROM authors',
-			'WITH cheap AS (SELECT * FROM books) SELECT * FROM cheap',
 			'SELECT title, RANK() OVER (ORDER BY price) FROM books',
+			'WITH RECURSIVE n AS (SELECT 1) SELECT * FROM n',
+			'SELECT title FROM books WHERE price > ALL (SELECT price FROM books)',
 			'SELECT * FROM books b JOIN authors a USING (id)',
 			'UPDATE books SET stock = 0'
 		]) {
@@ -56,7 +55,7 @@ describe('parser', () => {
 		expect(e.kind).toBe('syntax');
 		expect(e.position).toBe(29);
 		expect(teachError(() => parse("SELECT 'oops FROM books")).message).toMatch(/quote/);
-		expect(teachError(() => parse('SELECT title books')).kind).toBe('unsupported');
+		expect(teachError(() => parse('SELECT title books x')).kind).toBe('syntax');
 	});
 });
 
@@ -271,5 +270,110 @@ describe('functions, grouping and joins', () => {
 		const sql = 'SELECT id FROM books JOIN authors ON authors.id = books.author_id';
 		expect(teachError(() => run(sql)).message).toBe('column reference "id" is ambiguous');
 		expect(teachError(() => run(sql, 'sqlite')).message).toBe('ambiguous column name: id');
+	});
+});
+
+describe('subqueries and CTEs', () => {
+	it('runs an uncorrelated subquery once and shows its steps before the clause that uses it', () => {
+		const r = run('SELECT title FROM books WHERE price > (SELECT AVG(price) FROM books)');
+		expect(r.steps.map((s) => `${s.depth}:${s.kind}`)).toEqual([
+			'0:from',
+			'1:from',
+			'1:select',
+			'1:subquery',
+			'0:where',
+			'0:select'
+		]);
+		const where = r.steps[4];
+		expect(where.view.columns[0].sub).toBe(true);
+		expect(where.correlated).toBe(false);
+	});
+
+	it('a correlated subquery runs per row; its steps are not shown', () => {
+		const r = run(
+			'SELECT name FROM customers c WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)'
+		);
+		expect(r.steps.map((s) => s.kind)).toEqual(['from', 'where', 'select']);
+		expect(r.steps[1].correlated).toBe(true);
+		expect(r.result.rows).toHaveLength(8);
+	});
+
+	it('a scalar subquery with several rows: error in PostgreSQL and MySQL, first row in SQLite', () => {
+		const sql = 'SELECT title FROM books WHERE price = (SELECT price FROM books WHERE stock = 0)';
+		expect(teachError(() => run(sql)).message).toMatch(/more than one row/);
+		expect(teachError(() => run(sql, 'mysql')).message).toMatch(/more than 1 row/);
+		expect(cells(sql, 'sqlite')).toEqual([['A Map of Tea']]);
+	});
+
+	it('MySQL refuses LIMIT inside an IN subquery and a derived table without alias', () => {
+		const sql = 'SELECT title FROM books WHERE id IN (SELECT book_id FROM order_items LIMIT 3)';
+		expect(teachError(() => run(sql, 'mysql')).message).toMatch(/LIMIT & IN/);
+		expect(cells(sql, 'sqlite')).toHaveLength(3);
+		const derived = 'SELECT COUNT(*) FROM (SELECT DISTINCT country FROM authors)';
+		expect(teachError(() => run(derived, 'mysql')).message).toMatch(/own alias/);
+		expect(cells(derived)).toEqual([[7]]);
+	});
+
+	it('a CTE runs first and is then read like a table; column names can be renamed', () => {
+		const r = run('WITH s (n) AS (SELECT COUNT(*) FROM books) SELECT n FROM s');
+		expect(r.steps.map((s) => s.kind)).toEqual(['from', 'select', 'subquery', 'from', 'select']);
+		expect(r.steps[2].sub).toEqual({ kind: 'cte', name: 's' });
+		expect(r.steps[0].scope).toEqual({ kind: 'cte', name: 's' });
+		expect(r.result.columns[0].name).toBe('n');
+		expect(r.result.rows[0].cells).toEqual([16]);
+	});
+
+	it('NOT IN with a NULL in the list finds nothing', () => {
+		expect(
+			cells('SELECT title FROM books WHERE id NOT IN (SELECT category_id FROM books)')
+		).toEqual([]);
+	});
+});
+
+describe('set operations', () => {
+	it('UNION removes duplicates across both queries; UNION ALL keeps them', () => {
+		const u = run('SELECT country FROM authors UNION SELECT country FROM customers');
+		const step = u.steps.find((s) => s.kind === 'setop')!;
+		expect(step.view.rows).toHaveLength(18);
+		expect(step.view.rows.filter((r) => r.state === 'duplicate').length).toBe(18 - 9);
+		expect(u.result.rows).toHaveLength(9);
+		expect(
+			run('SELECT country FROM authors UNION ALL SELECT country FROM customers').result.rows
+		).toHaveLength(18);
+	});
+
+	it('INTERSECT binds tighter except in SQLite', () => {
+		const sql =
+			"SELECT country FROM authors UNION SELECT country FROM customers INTERSECT SELECT 'UK'";
+		expect(cells(sql)).toHaveLength(7);
+		expect(cells(sql, 'sqlite')).toEqual([['UK']]);
+	});
+
+	it('INTERSECT ALL and EXCEPT ALL count duplicates; SQLite has neither', () => {
+		const sql = 'SELECT country FROM customers EXCEPT ALL SELECT country FROM authors';
+		// Germany 5× minus 2×, UK 3× minus 1×, Italy, France
+		expect(cells(sql)).toHaveLength(7);
+		expect(teachError(() => run(sql, 'sqlite')).message).toMatch(/ALL/);
+	});
+
+	it('the queries must have the same number of columns; PostgreSQL also wants matching types', () => {
+		const e = teachError(() => run('SELECT id, name FROM authors UNION SELECT id FROM books'));
+		expect(e.message).toMatch(/same number of columns/);
+		const types = 'SELECT name FROM authors UNION SELECT born_year FROM authors';
+		expect(teachError(() => run(types)).message).toMatch(/text and integer cannot be matched/);
+		expect(cells(types, 'sqlite')).toHaveLength(16);
+	});
+
+	it('ORDER BY after a UNION sorts the combined rows, by output columns only', () => {
+		const r = run(
+			'SELECT name FROM authors UNION ALL SELECT name FROM categories ORDER BY name LIMIT 2'
+		);
+		expect(r.steps.slice(-2).map((s) => s.kind)).toEqual(['orderBy', 'limit']);
+		expect(r.result.rows.map((x) => x.cells[0])).toEqual(['Ada Okafor', 'Cooking']);
+		expect(
+			teachError(() =>
+				run('SELECT name FROM authors UNION SELECT name FROM categories ORDER BY LENGTH(name)')
+			).kind
+		).toBe('runtime');
 	});
 });

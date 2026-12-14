@@ -1,6 +1,7 @@
 <!--
 	Steps through a query in SQL's logical order (FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT →
-	DISTINCT → ORDER BY → LIMIT → result) with the teaching engine. `sql` can be a per-dialect snippet; the
+	DISTINCT → ORDER BY → LIMIT → result) with the teaching engine. Steps of a CTE, a subquery or one
+	SELECT of a UNION are grouped under a label. `sql` can be a per-dialect snippet; the
 	query follows the dialect switch until you edit it. Highlights the active clause in the query, shows the table of each
 	step and explains it. The query can be edited; the steps update as you type.
 -->
@@ -10,7 +11,14 @@
 	import { bookshop, type TableDef } from '#lib/sql/dataset/index.ts';
 	import { dialect } from '#lib/sql/dialect.svelte.ts';
 	import { textFor, type SqlSnippet } from '#lib/sql/dialects/snippet.ts';
-	import { runTeach, TeachError, type Step, type TeachRun } from '#lib/sql/teach/index.ts';
+	import {
+		runTeach,
+		TeachError,
+		type Step,
+		type StepScope,
+		type TeachRun
+	} from '#lib/sql/teach/index.ts';
+	import { formatCell } from './format.ts';
 	import { dialectNames } from '#lib/sql/types.ts';
 	import type { SqlEditor } from '#lib/editor/codemirror.ts';
 	import TableView from './TableView.svelte';
@@ -77,6 +85,33 @@
 		});
 	});
 	const stage = $derived(stages[index]);
+
+	// Consecutive steps of the same CTE / subquery / SELECT form one group of chips.
+	type ChipGroup = { scope?: StepScope; items: { s: Stage; i: number }[] };
+	const chipGroups: ChipGroup[] = $derived.by(() => {
+		const list: ChipGroup[] = [];
+		stages.forEach((s, i) => {
+			const scope = s.step?.scope;
+			const last = list.at(-1);
+			if (last && last.scope === scope) last.items.push({ s, i });
+			else list.push({ scope, items: [{ s, i }] });
+		});
+		return list;
+	});
+	function scopeLabel(scope: StepScope): string {
+		switch (scope.kind) {
+			case 'cte':
+				return `WITH ${scope.name}`;
+			case 'derived':
+				return scope.name
+					? t(lang, 'step.scopeDerived', { name: scope.name })
+					: t(lang, 'step.scopeSubquery');
+			case 'subquery':
+				return t(lang, 'step.scopeSubquery');
+			case 'branch':
+				return t(lang, 'step.scopeBranch', { n: scope.n ?? 1 });
+		}
+	}
 	$effect(() => {
 		lastKind = stage?.kind ?? 'from';
 	});
@@ -91,6 +126,8 @@
 		distinct: 'step.distinct',
 		orderBy: 'step.orderBy',
 		limit: 'step.limit',
+		subquery: 'step.subResult',
+		setop: 'step.result',
 		result: 'step.result'
 	};
 
@@ -98,10 +135,31 @@
 	function label(s: Stage): string {
 		const j = s.step?.join;
 		if (j) return j.type === 'inner' ? 'JOIN' : `${j.type.toUpperCase()} JOIN`;
+		const op = s.step?.setop;
+		if (op) return op.all ? `${op.op} ALL` : op.op;
 		return t(lang, labels[s.kind]);
 	}
 
+	/** A first line when the step opens a CTE, subquery or SELECT of a UNION. */
+	function entry(s: Stage): string[] {
+		const scope = s.step?.scope;
+		const prev = stages[stages.indexOf(s) - 1];
+		if (!scope || prev?.step?.scope === scope || s.kind === 'subquery') return [];
+		switch (scope.kind) {
+			case 'cte':
+				return [t(lang, 'step.enterCte', { name: scope.name ?? '' })];
+			case 'branch':
+				return [t(lang, 'step.enterBranch', { n: scope.n ?? 1 })];
+			default:
+				return [t(lang, 'step.enterSubquery')];
+		}
+	}
+
 	function explain(s: Stage, r: TeachRun): string[] {
+		return [...entry(s), ...explainStep(s, r)];
+	}
+
+	function explainStep(s: Stage, r: TeachRun): string[] {
 		const step = s.step;
 		if (!step) {
 			const n = r.result.rows.length;
@@ -113,7 +171,10 @@
 		switch (step.kind) {
 			case 'from':
 				return [
-					t(lang, 'step.explainFrom', { n: step.view.rows.length, table: r.stmt.from.table })
+					t(lang, 'step.explainFrom', {
+						n: step.view.rows.length,
+						table: step.stmt?.from?.table || t(lang, 'step.theSubquery')
+					})
 				];
 			case 'where': {
 				const v = step.view.rows.map((x) => x.verdict);
@@ -130,6 +191,7 @@
 					lines.push(
 						u === 1 ? t(lang, 'step.explainWhereNullOne') : t(lang, 'step.explainWhereNull', { u })
 					);
+				if (step.correlated) lines.push(t(lang, 'step.explainCorrelated'));
 				return lines;
 			}
 			case 'join': {
@@ -153,20 +215,76 @@
 			case 'having': {
 				const n = step.groups ?? 0;
 				const kept = step.view.rows.filter((x) => x.state === 'kept').length;
-				return [t(lang, 'step.explainHaving', { t: kept, n })];
+				return [
+					t(lang, 'step.explainHaving', { t: kept, n }),
+					...(step.correlated ? [t(lang, 'step.explainCorrelated')] : [])
+				];
 			}
-			case 'select':
+			case 'select': {
+				const corr = step.correlated ? [t(lang, 'step.explainCorrelatedSelect')] : [];
 				if (step.groups !== undefined) {
 					return [
-						t(lang, r.stmt.groupBy.length ? 'step.explainSelectGroups' : 'step.explainSelectAll')
+						t(
+							lang,
+							step.stmt?.groupBy.length ? 'step.explainSelectGroups' : 'step.explainSelectAll'
+						),
+						...corr
 					];
 				}
 				return [
 					t(lang, 'step.explainSelect'),
-					...(r.stmt.items.some((i) => i.kind === 'star')
+					...(step.stmt?.items.some((i) => i.kind === 'star')
 						? [t(lang, 'step.explainSelectStar')]
-						: [])
+						: []),
+					...corr
 				];
+			}
+			case 'subquery': {
+				const sub = step.sub!;
+				const n = step.out.rows.length;
+				switch (sub.kind) {
+					case 'cte':
+						return [t(lang, 'step.explainSubCte', { name: sub.name ?? '', n })];
+					case 'table':
+						return [
+							sub.name
+								? t(lang, 'step.explainSubTable', { name: sub.name, n })
+								: t(lang, 'step.explainSubTableNoName', { n })
+						];
+					case 'list':
+						return [t(lang, 'step.explainSubList', { n })];
+					case 'exists':
+						return [t(lang, n ? 'step.explainSubExistsTrue' : 'step.explainSubExistsFalse', { n })];
+					case 'scalar': {
+						if (n === 0) return [t(lang, 'step.explainSubScalarNone')];
+						const col = step.out.columns[0];
+						const v = formatCell(step.out.rows[0].cells[0], col?.decimals);
+						return [
+							t(lang, 'step.explainSubScalar', { v }),
+							...(n > 1 ? [t(lang, 'step.explainSubScalarMany', { n })] : [])
+						];
+					}
+				}
+				return [];
+			}
+			case 'setop': {
+				const op = step.setop!;
+				const a = step.view.rows.filter((x) => op.left.includes(x.source ?? 0)).length;
+				const b = step.view.rows.length - a;
+				const k = step.out.rows.length;
+				const key =
+					op.op === 'UNION'
+						? op.all
+							? 'step.explainUnionAll'
+							: 'step.explainUnion'
+						: op.op === 'INTERSECT'
+							? 'step.explainIntersect'
+							: 'step.explainExcept';
+				const lines = [t(lang, key, { a, b, k })];
+				if (op.all && op.op !== 'UNION') lines.push(t(lang, 'step.explainSetopAll'));
+				lines.push(t(lang, 'step.explainSetopNames'));
+				return lines;
+			}
 			case 'distinct': {
 				const d = step.view.rows.filter((x) => x.state === 'duplicate').length;
 				return [
@@ -186,7 +304,7 @@
 			}
 			case 'limit': {
 				const lines: string[] = [];
-				if (r.stmt.offset) lines.push(t(lang, 'step.explainOffset', { o: r.stmt.offset }));
+				if (step.offset) lines.push(t(lang, 'step.explainOffset', { o: step.offset }));
 				lines.push(
 					t(lang, 'step.explainLimit', { k: step.out.rows.length, n: step.view.rows.length })
 				);
@@ -267,6 +385,20 @@
 	});
 </script>
 
+{#snippet chip(s: Stage, i: number)}
+	<button
+		class:active={i === index}
+		class:done={i < index}
+		aria-current={i === index ? 'step' : undefined}
+		onclick={() => {
+			stop();
+			index = i;
+		}}
+	>
+		{label(s)}
+	</button>
+{/snippet}
+
 <div class="player panel">
 	<div class="query">
 		{#if editing}
@@ -311,20 +443,21 @@
 	{#if run && stage}
 		<div class="stages" role="group" aria-label={t(lang, 'step.steps')}>
 			<ol>
-				{#each stages as s, i (i)}
-					<li>
-						<button
-							class:active={i === index}
-							class:done={i < index}
-							aria-current={i === index ? 'step' : undefined}
-							onclick={() => {
-								stop();
-								index = i;
-							}}
-						>
-							{label(s)}
-						</button>
-					</li>
+				{#each chipGroups as g, gi (gi)}
+					{#if g.scope}
+						<li class="scope">
+							<span class="scope-label">{scopeLabel(g.scope)}</span>
+							<ol>
+								{#each g.items as { s, i } (i)}
+									<li>{@render chip(s, i)}</li>
+								{/each}
+							</ol>
+						</li>
+					{:else}
+						{#each g.items as { s, i } (i)}
+							<li>{@render chip(s, i)}</li>
+						{/each}
+					{/if}
 				{/each}
 			</ol>
 		</div>
@@ -335,7 +468,9 @@
 
 		<TableView
 			table={stage.step?.view ?? run.result}
-			caption={label(stage)}
+			caption={stage.step?.scope
+				? `${scopeLabel(stage.step.scope)}: ${label(stage)}`
+				: label(stage)}
 			verdicts={stage.kind === 'where' || stage.kind === 'having'}
 			{duration}
 		/>
@@ -445,10 +580,26 @@
 		margin: 0;
 		padding: 0;
 	}
+	.stages li {
+		display: flex;
+		align-items: center;
+	}
 	.stages li:not(:last-child)::after {
 		content: '→';
 		margin-left: 0.3rem;
 		color: var(--muted);
+	}
+	.stages li.scope {
+		gap: 0.3rem;
+	}
+	.stages li.scope > ol {
+		padding: 0.2rem 0.3rem;
+		border: 1px dashed var(--border);
+		border-radius: 6px;
+	}
+	.scope-label {
+		font: 600 0.75rem var(--font);
+		color: var(--ink-2);
 	}
 	.stages button {
 		font: 700 0.78rem var(--mono);

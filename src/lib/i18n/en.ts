@@ -114,6 +114,47 @@ export default {
 		'SELECT now builds one row per group: a grouped column has the same value in the whole group, and an aggregate such as COUNT(*) sums up its rows.',
 	'step.explainSelectAll':
 		'Without GROUP BY, the aggregates sum up all rows into a single result row.',
+	'step.subResult': 'Result',
+	'step.scopeSubquery': 'Subquery',
+	'step.scopeDerived': 'Subquery {name}',
+	'step.scopeBranch': 'Query {n}',
+	'step.theSubquery': 'the subquery',
+	'step.enterCte': 'First the CTE {name} is computed, like a query of its own.',
+	'step.enterSubquery': 'The subquery runs first, like a query of its own.',
+	'step.enterBranch': 'Each query runs on its own first. This is query {n}.',
+	'step.explainSubCte':
+		'The CTE {name} is ready: {n} rows. From here on, the query can read {name} like a table.',
+	'step.explainSubTable':
+		'The subquery gives {n} rows. The outer query reads them like a table named {name}.',
+	'step.explainSubTableNoName':
+		'The subquery gives {n} rows. The outer query reads them like a table.',
+	'step.explainSubScalar':
+		'The subquery gives one value: {v}. The outer query uses it in place of the subquery.',
+	'step.explainSubScalarNone': 'The subquery gives no row, so its value is NULL.',
+	'step.explainSubScalarMany':
+		'It gives {n} rows. SQLite quietly takes the first one; PostgreSQL and MySQL report an error.',
+	'step.explainSubList':
+		'The subquery gives a list of {n} values. IN checks each row against this list.',
+	'step.explainSubExistsTrue': 'The subquery finds {n} rows, so EXISTS is TRUE.',
+	'step.explainSubExistsFalse': 'The subquery finds no rows, so EXISTS is FALSE.',
+	'step.explainCorrelated':
+		'The subquery reads a column of the outer row, so it runs again for every row (a correlated subquery). The subquery column shows what it gave for each row.',
+	'step.explainCorrelatedSelect':
+		'The subquery reads a column of the outer row, so it runs again for every row (a correlated subquery).',
+	'step.explainUnion':
+		'UNION stacks the rows of both queries ({a} + {b}) and removes duplicates: {k} rows stay.',
+	'step.explainUnionAll':
+		'UNION ALL stacks the rows of both queries: {a} + {b} = {k} rows. Duplicates stay.',
+	'step.explainIntersect':
+		'INTERSECT keeps the rows of the left query that also appear in the right one: {k} rows. The right query’s rows are only compared against.',
+	'step.explainExcept':
+		'EXCEPT keeps the rows of the left query that don’t appear in the right one: {k} rows. The right query’s rows are only compared against.',
+	'step.explainSetopAll':
+		'With ALL, duplicates count: each row of the right query matches just one row of the left one.',
+	'step.explainSetopNames': 'The column names come from the first query.',
+	'table.source': 'Query',
+	'table.subquery': 'subquery',
+	'table.lookup': 'only compared',
 	'table.group': 'Group',
 	'table.padded': 'filled with NULL',
 	'table.from': 'from {table}',

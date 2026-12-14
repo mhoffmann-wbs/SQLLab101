@@ -178,6 +178,21 @@ Learned in Phases 1–2 (use in the content):
 
 ### Phase 5 – Chapters 8–10 (subqueries/CTEs, set operations, window functions) + their missions
 
+- [x] Teaching engine for chapters 8–9: `parse()` returns a `Query` (WITH list, SELECTs joined by
+      UNION/INTERSECT/EXCEPT [ALL], compound ORDER BY/LIMIT); scalar subqueries, `IN (SELECT …)`, `EXISTS`,
+      derived tables, CTEs (with column lists), SELECT without FROM. Uncorrelated subqueries run once and
+      show their steps (one level deeper, grouped under a label in the StepPlayer) plus a 'subquery'
+      result step; correlated ones run per row and the WHERE/HAVING view gets a column with their value.
+      'setop' step with a source column (which SELECT) and kept/duplicate/dropped/lookup rows. Dialect
+      rules: scalar subquery with several rows (SQLite takes the first), INTERSECT precedence (SQLite left
+      to right), INTERSECT/EXCEPT ALL (not in SQLite), UNION type check (PostgreSQL), MySQL's derived-table
+      alias and LIMIT-in-IN. Features `scalarSubqueryRows`, `derivedAlias`, `inSubqueryLimit`,
+      `setOpPrecedence`, `setOpAll`, `unionTypes`.
+- [ ] Chapter 8, 4 modules: subqueries/{scalar-subqueries, in-exists, correlated, ctes}; 2 missions
+- [ ] Chapter 9, 3 modules: set-operations/{union, intersect-except, combining-results}; 2 missions
+- [ ] Teaching engine for chapter 10: window functions (window step between HAVING and SELECT)
+- [ ] Chapter 10, 4 modules: window-functions/{over-partition, ranking, running-totals, lag-lead}; 2 missions
+
 ### Phase 6 – Chapters 11–15 (DML, DDL, modelling, indexes/EXPLAIN, transactions) + their missions
 
 ## Additional examples (backlog)

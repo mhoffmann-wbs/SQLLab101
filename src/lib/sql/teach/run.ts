@@ -1,17 +1,28 @@
 // Runs a parsed query clause by clause in SQL's logical order and records each step for the visuals:
-// FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT. Rows keep a stable
-// `id` (their position in the first table; rows a join adds get new ids) through every step, so the
-// UI can animate them. After grouping, a group carries the id of its first row.
+// WITH → (per SELECT: FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT)
+// → UNION / INTERSECT / EXCEPT → ORDER BY → LIMIT. Rows keep a stable `id` (their position in the first
+// table; rows a join adds get new ids) through every step, so the UI can animate them. After grouping,
+// a group carries the id of its first row.
+//
+// Subqueries: a CTE, a derived table or a subquery that doesn't refer to the outer query runs once; its
+// steps appear before the step that uses it (one level deeper, with a `scope`), followed by a
+// 'subquery' step with its result. A correlated subquery runs again for every outer row; its steps
+// aren't shown, but the WHERE / HAVING view gets a column with its value per row.
 import type { ColType, TableDef } from '../dataset/types.ts';
 import type { Cell, ColumnKind, Dialect, StatementResult } from '../types.ts';
 import {
 	aggregatesIn,
 	children,
 	sameExpr,
+	subqueriesIn,
 	type CastType,
 	type Expr,
+	type OrderItem,
+	type Query,
 	type SelectStmt,
+	type SetOpLink,
 	type Span,
+	type SubqueryExpr,
 	type TableRef
 } from './ast.ts';
 import {
@@ -22,7 +33,10 @@ import {
 	T,
 	truth,
 	type AggExpr,
+	type ColInfo,
 	type EvalContext,
+	type Lookup,
+	type QueryValues,
 	type Typed
 } from './evaluate.ts';
 import { TeachError } from './lexer.ts';
@@ -35,6 +49,8 @@ export interface StepColumn {
 	decimals?: number;
 	/** Shown only to explain this step (e.g. a sort key that isn't in the SELECT list). */
 	extra?: boolean;
+	/** Shown only to explain this step: what a subquery gave for each row. */
+	sub?: boolean;
 	/** In a step's input: the column is read by this clause. */
 	used?: boolean;
 	/** In a SELECT step's output: computed, not copied from a column. */
@@ -43,8 +59,12 @@ export interface StepColumn {
 	table?: string;
 }
 
-/** kept/dropped: WHERE, HAVING, LIMIT, JOIN; padded: an outer join kept the row and filled NULLs. */
-export type RowState = 'kept' | 'dropped' | 'duplicate' | 'padded';
+/**
+ * kept/dropped: WHERE, HAVING, LIMIT, JOIN, INTERSECT, EXCEPT; padded: an outer join kept the row and
+ * filled NULLs; duplicate: DISTINCT / UNION removed it; lookup: INTERSECT / EXCEPT only compare
+ * against it (the right-hand query's rows).
+ */
+export type RowState = 'kept' | 'dropped' | 'duplicate' | 'padded' | 'lookup';
 
 export interface StepRow {
 	id: number;
@@ -52,10 +72,12 @@ export interface StepRow {
 	state?: RowState;
 	/** WHERE / HAVING: what the condition gave for this row or group. */
 	verdict?: boolean | null;
-	/** DISTINCT: id of the earlier row this one duplicates. */
+	/** DISTINCT / UNION: id of the earlier row this one duplicates. */
 	duplicateOf?: number;
 	/** GROUP BY: which group (0, 1, …) the row belongs to. */
 	group?: number;
+	/** UNION / INTERSECT / EXCEPT: which SELECT (1, 2, …) the row comes from. */
+	source?: number;
 }
 
 export interface StepTable {
@@ -64,7 +86,26 @@ export interface StepTable {
 }
 
 export type StepKind =
-	'from' | 'join' | 'where' | 'groupBy' | 'having' | 'select' | 'distinct' | 'orderBy' | 'limit';
+	| 'from'
+	| 'join'
+	| 'where'
+	| 'groupBy'
+	| 'having'
+	| 'select'
+	| 'distinct'
+	| 'orderBy'
+	| 'limit'
+	| 'subquery'
+	| 'setop';
+
+/** Which part of the query a nested step belongs to. */
+export interface StepScope {
+	kind: 'cte' | 'subquery' | 'derived' | 'branch';
+	/** CTE or derived table name. */
+	name?: string;
+	/** branch: the SELECT's position (1, 2, …) in UNION / INTERSECT / EXCEPT. */
+	n?: number;
+}
 
 export interface Step {
 	kind: StepKind;
@@ -74,14 +115,28 @@ export interface Step {
 	view: StepTable;
 	/** What this step passes on. */
 	out: StepTable;
+	/** 0 for the main query; 1 inside a CTE, subquery or one SELECT of a UNION; and so on. */
+	depth: number;
+	/** For depth > 0: which part of the query. */
+	scope?: StepScope;
+	/** The SELECT the step belongs to (missing for 'subquery', 'setop' and a compound ORDER BY/LIMIT). */
+	stmt?: SelectStmt;
 	/** JOIN: which kind, and the table it adds. */
 	join?: { type: 'inner' | 'left' | 'right' | 'full' | 'cross'; table: string };
 	/** GROUP BY / HAVING: how many groups. */
 	groups?: number;
+	/** 'subquery': what kind of result is handed on. */
+	sub?: { kind: 'cte' | 'table' | 'scalar' | 'list' | 'exists'; name?: string };
+	/** 'setop': the operator, and which SELECTs (1-based, first and last) it combines. */
+	setop?: SetOpLink & { left: number[]; right: number[] };
+	/** WHERE / HAVING / SELECT: a correlated subquery ran once per row. */
+	correlated?: boolean;
+	/** LIMIT: rows skipped by OFFSET. */
+	offset?: number;
 }
 
 export interface TeachRun {
-	stmt: SelectStmt;
+	query: Query;
 	steps: Step[];
 	result: StepTable;
 }
@@ -89,6 +144,32 @@ export interface TeachRun {
 export interface TeachOptions {
 	dialect: Dialect;
 	tables: TableDef[];
+}
+
+/** A query result with the type of each column, so it can be used as a table or a value. */
+interface Rel {
+	table: StepTable;
+	info: ColInfo[];
+}
+
+/** Finds a column of an outer query (for correlated subqueries); undefined if there is none. */
+type OuterLookup = (table: string | undefined, name: string) => ReturnType<Lookup> | undefined;
+
+interface Env {
+	sql: string;
+	dialect: Dialect;
+	tables: TableDef[];
+	/** Results of subqueries that don't depend on the outer row. */
+	cache: Map<Query, Rel>;
+	/** How many times a correlated subquery ran (to mark the steps that ran one). */
+	correlatedRuns: number;
+}
+
+interface Scope {
+	depth: number;
+	/** CTEs visible here. */
+	ctes: Map<string, Rel>;
+	outer?: OuterLookup;
 }
 
 interface WorkRow {
@@ -106,19 +187,20 @@ interface Group {
 interface OutRow {
 	id: number;
 	out: Cell[];
-	ctx: () => EvalContext;
+	ctx?: () => EvalContext;
 }
 
 /** A column of the working relation (all tables of FROM and JOIN side by side). */
 interface RelCol {
 	qualifier: string;
-	table: TableDef;
 	name: string;
-	type: ColType;
+	info: ColInfo;
+	/** The primary key of the table the column belongs to (for GROUP BY's functional dependency). */
+	pk: string[];
 	step: StepColumn;
 }
 
-const KIND: Record<string, ColumnKind> = {
+const KIND: Record<ColType, ColumnKind> = {
 	int: 'number',
 	decimal: 'number',
 	text: 'text',
@@ -138,6 +220,15 @@ function kindOf(values: Cell[]): ColumnKind {
 /** Booleans print as 1/0 outside PostgreSQL. */
 function out(v: Cell, dialect: Dialect): Cell {
 	return typeof v === 'boolean' && dialect !== 'postgres' ? (v ? 1 : 0) : v;
+}
+
+/** The column type of a computed value. */
+function infoOf(t: Typed, dialect: Dialect): ColInfo {
+	if (t.date) return { type: 'date' };
+	if (typeof t.v === 'boolean') return { type: dialect === 'postgres' ? 'bool' : 'int' };
+	if (typeof t.v === 'string') return { type: 'text' };
+	if (typeof t.v === 'number') return t.int ? { type: 'int' } : { type: 'decimal', scale: t.scale };
+	return { type: t.int ? 'int' : 'text' };
 }
 
 const PG_TYPE_NAMES: Record<string, string> = {
@@ -174,6 +265,13 @@ function pgName(e: Expr): string | undefined {
 			return 'date';
 		case 'currentDate':
 			return 'current_date';
+		case 'exists':
+			return 'exists';
+		case 'subquery': {
+			const item = e.query.selects[0].items[0];
+			if (item?.kind !== 'expr') return undefined;
+			return item.alias ?? pgName(item.expr);
+		}
 		default:
 			return undefined;
 	}
@@ -195,36 +293,480 @@ function groupKey(values: Cell[], dialect: Dialect): string {
 	);
 }
 
-export function runTeach(sql: string, opts: TeachOptions): TeachRun {
-	const stmt = parse(sql);
-	const { dialect } = opts;
-	const fail = (
-		message: string,
-		kind: TeachError['kind'] = 'runtime',
-		position?: number
-	): never => {
-		throw new TeachError(message, kind, position);
+function fail(message: string, kind: TeachError['kind'] = 'runtime', position?: number): never {
+	throw new TeachError(message, kind, position);
+}
+
+/** A query result shown as a table of its own: without the marks of the step that built it. */
+function plain(t: StepTable): StepTable {
+	return {
+		columns: t.columns.map(({ name, kind, decimals }) => ({ name, kind, decimals })),
+		rows: t.rows
 	};
+}
+
+/** Marks steps of a nested query with the part of the query they belong to (innermost wins). */
+function inScope(steps: Step[], scope: StepScope): Step[] {
+	for (const s of steps) s.scope ??= scope;
+	return steps;
+}
+
+export function runTeach(sql: string, opts: TeachOptions): TeachRun {
+	const query = parse(sql);
+	const env: Env = {
+		sql,
+		dialect: opts.dialect,
+		tables: opts.tables,
+		cache: new Map(),
+		correlatedRuns: 0
+	};
+	const { steps, result } = runQuery(query, env, { depth: 0, ctes: new Map() });
+	return { query, steps, result: result.table };
+}
+
+/** WITH, then one SELECT or several combined with UNION / INTERSECT / EXCEPT, then ORDER BY / LIMIT. */
+function runQuery(q: Query, env: Env, scope: Scope): { steps: Step[]; result: Rel } {
+	const { dialect } = env;
+	const steps: Step[] = [];
+	let ctes = scope.ctes;
+	if (q.with.length) {
+		ctes = new Map(ctes);
+		const names = new Set<string>();
+		for (const cte of q.with) {
+			if (names.has(cte.name)) {
+				fail(
+					dialect === 'postgres'
+						? `WITH query name "${cte.name}" specified more than once`
+						: dialect === 'sqlite'
+							? `duplicate WITH table name: ${cte.name}`
+							: `Not unique table/alias: '${cte.name}'`,
+					'runtime',
+					cte.span.start
+				);
+			}
+			names.add(cte.name);
+			const r = runQuery(cte.query, env, { depth: scope.depth + 1, ctes, outer: scope.outer });
+			let rel = r.result;
+			if (cte.columns.length) {
+				if (cte.columns.length !== rel.info.length) {
+					fail(
+						dialect === 'postgres'
+							? `WITH query "${cte.name}" has ${rel.info.length} columns available but ${cte.columns.length} columns specified`
+							: dialect === 'sqlite'
+								? `table ${cte.name} has ${rel.info.length} values for ${cte.columns.length} columns`
+								: `In definition of view, derived table or common table expression, SELECT list and column names list have different column counts`,
+						'runtime',
+						cte.span.start
+					);
+				}
+				rel = {
+					info: rel.info,
+					table: {
+						columns: rel.table.columns.map((c, i) => ({ ...c, name: cte.columns[i] })),
+						rows: rel.table.rows
+					}
+				};
+			}
+			const cteScope: StepScope = { kind: 'cte', name: cte.name };
+			steps.push(...inScope(r.steps, cteScope));
+			steps.push({
+				kind: 'subquery',
+				span: cte.span,
+				view: plain(rel.table),
+				out: plain(rel.table),
+				depth: scope.depth + 1,
+				scope: cteScope,
+				sub: { kind: 'cte', name: cte.name }
+			});
+			ctes.set(cte.name, rel);
+		}
+	}
+	const inner: Scope = { ...scope, ctes };
+	if (q.selects.length === 1) {
+		const r = runSelect(q.selects[0], env, inner);
+		return { steps: [...steps, ...r.steps], result: r.result };
+	}
+
+	// --- UNION / INTERSECT / EXCEPT ---
+	const branches = q.selects.map((stmt, i) => {
+		const r = runSelect(stmt, env, { ...inner, depth: scope.depth + 1 });
+		steps.push(...inScope(r.steps, { kind: 'branch', n: i + 1 }));
+		return r.result;
+	});
+	// Every row gets an id that is unique across all SELECTs: its position in the list of all rows.
+	let offset = 0;
+	interface Part {
+		rel: Rel;
+		/** Which SELECTs (1-based) the rows come from. */
+		members: number[];
+		rows: StepRow[];
+	}
+	const parts: Part[] = branches.map((rel, i) => {
+		const rows = rel.table.rows.map((r, k) => ({ id: offset + k, cells: r.cells, source: i + 1 }));
+		offset += rows.length;
+		return { rel, members: [i + 1], rows };
+	});
+	const ops = [...q.ops];
+	const combine = (k: number) => {
+		const op = ops[k];
+		const a = parts[k];
+		const b = parts[k + 1];
+		const combined = setOperation(op, a, b, env);
+		parts.splice(k, 2, combined.part);
+		ops.splice(k, 1);
+		steps.push({
+			kind: 'setop',
+			span: op.span,
+			view: combined.view,
+			out: combined.part.rel.table,
+			depth: scope.depth,
+			setop: { ...op, left: a.members, right: b.members }
+		});
+	};
+	// PostgreSQL and MySQL: INTERSECT binds tighter than UNION and EXCEPT. SQLite: left to right.
+	if (dialect !== 'sqlite') {
+		for (let k = 0; k < ops.length;) {
+			if (ops[k].op === 'INTERSECT') combine(k);
+			else k++;
+		}
+	}
+	while (ops.length) combine(0);
+	const combined = parts[0];
+	let rel = combined.rel;
+
+	// --- ORDER BY / LIMIT of the combined result: only output columns ---
+	const columns = rel.table.columns;
+	let rows: OutRow[] = rel.table.rows.map((r) => ({ id: r.id, out: r.cells }));
+	const project = (): StepTable => ({
+		columns,
+		rows: rows.map((r) => ({ id: r.id, cells: r.out }))
+	});
+	if (q.orderBy.length) {
+		const keyFns = q.orderBy.map((o, n) => {
+			const e = o.expr;
+			if (e.kind === 'literal' && typeof e.value === 'number') {
+				const i = e.value - 1;
+				if (Number.isInteger(e.value) && i >= 0 && i < columns.length)
+					return (r: OutRow) => r.out[i];
+			}
+			if (e.kind === 'column' && e.table === undefined) {
+				const i = columns.findIndex((c) => c.name === e.name);
+				if (i >= 0) return (r: OutRow) => r.out[i];
+			}
+			const nth = ['1st', '2nd', '3rd'][n] ?? `${n + 1}th`;
+			return fail(
+				dialect === 'postgres'
+					? 'invalid UNION/INTERSECT/EXCEPT ORDER BY clause (sort by a column of the result)'
+					: dialect === 'sqlite'
+						? `${nth} ORDER BY term does not match any column in the result set`
+						: `Unknown column in 'order clause' (sort by a column of the result)`,
+				'runtime',
+				q.spans.orderBy?.start
+			);
+		});
+		const sorted = sortRows(rows, keyFns, q.orderBy, dialect);
+		rows = sorted.map((k) => k.r);
+		steps.push({
+			kind: 'orderBy',
+			span: q.spans.orderBy,
+			view: project(),
+			out: project(),
+			depth: scope.depth
+		});
+	}
+	if (q.limit !== undefined) {
+		const r = limitStep(rows, columns, q.limit, q.offset);
+		rows = r.rows;
+		steps.push({
+			kind: 'limit',
+			span: q.spans.limit,
+			view: r.view,
+			out: project(),
+			depth: scope.depth,
+			offset: q.offset
+		});
+	}
+	rel = { info: rel.info, table: project() };
+	return { steps, result: rel };
+}
+
+const PG_TYPE_OF: Record<ColType, string> = {
+	int: 'integer',
+	decimal: 'numeric',
+	text: 'text',
+	date: 'date',
+	bool: 'boolean'
+};
+const typeFamily = (t: ColType) => (t === 'int' || t === 'decimal' ? 'number' : t);
+
+/** Combines two results; `view` shows the rows of both with what happened to each. */
+function setOperation(
+	op: SetOpLink,
+	a: { rel: Rel; members: number[]; rows: StepRow[] },
+	b: { rel: Rel; members: number[]; rows: StepRow[] },
+	env: Env
+): {
+	part: { rel: Rel; members: number[]; rows: StepRow[] };
+	view: StepTable;
+} {
+	const { dialect } = env;
+	const width = a.rel.info.length;
+	if (b.rel.info.length !== width) {
+		fail(
+			dialect === 'postgres'
+				? `each ${op.op} query must have the same number of columns`
+				: dialect === 'sqlite'
+					? `SELECTs to the left and right of ${op.op}${op.all ? ' ALL' : ''} do not have the same number of result columns`
+					: 'The used SELECT statements have a different number of columns',
+			'runtime',
+			op.span.start
+		);
+	}
+	if (op.all && op.op !== 'UNION' && dialect === 'sqlite') {
+		fail('near "ALL": syntax error (SQLite has only UNION ALL)', 'runtime', op.span.start);
+	}
+	// PostgreSQL wants the same kind of value in each column; SQLite and MySQL mix them.
+	if (dialect === 'postgres') {
+		a.rel.info.forEach((x, i) => {
+			const y = b.rel.info[i];
+			const known = (rows: StepRow[]) => rows.some((r) => r.cells[i] !== null);
+			if (!known(a.rows) || !known(b.rows)) return;
+			if (typeFamily(x.type) !== typeFamily(y.type)) {
+				fail(
+					`${op.op} types ${PG_TYPE_OF[x.type]} and ${PG_TYPE_OF[y.type]} cannot be matched`,
+					'runtime',
+					op.span.start
+				);
+			}
+		});
+	}
+	const key = (r: StepRow) => groupKey(r.cells, dialect);
+	const view: StepRow[] = [];
+	const kept: StepRow[] = [];
+	const keep = (r: StepRow) => {
+		view.push({ ...r, state: 'kept' });
+		kept.push(r);
+	};
+	if (op.op === 'UNION') {
+		const seen = new Map<string, number>();
+		for (const r of [...a.rows, ...b.rows]) {
+			const first = seen.get(key(r));
+			if (op.all || first === undefined) {
+				seen.set(key(r), r.id);
+				keep(r);
+			} else view.push({ ...r, state: 'duplicate', duplicateOf: first });
+		}
+	} else {
+		// How often each row occurs on the right.
+		const right = new Map<string, number>();
+		for (const r of b.rows) right.set(key(r), (right.get(key(r)) ?? 0) + 1);
+		const seen = new Map<string, number>();
+		for (const r of a.rows) {
+			const k = key(r);
+			const first = seen.get(k);
+			if (!op.all && first !== undefined) {
+				view.push({ ...r, state: 'duplicate', duplicateOf: first });
+				continue;
+			}
+			const n = right.get(k) ?? 0;
+			// ALL: each right-hand row matches one left-hand row.
+			if (op.all && n > 0) right.set(k, n - 1);
+			const inRight = n > 0;
+			if (inRight === (op.op === 'INTERSECT')) {
+				seen.set(k, r.id);
+				keep(r);
+			} else view.push({ ...r, state: 'dropped' });
+		}
+		for (const r of b.rows) view.push({ ...r, state: 'lookup' });
+	}
+	const info = a.rel.info.map((x, i) =>
+		a.rows.every((r) => r.cells[i] === null) ? b.rel.info[i] : x
+	);
+	const columns = a.rel.table.columns.map((c, i) => ({
+		...c,
+		kind: c.kind === 'other' ? b.rel.table.columns[i].kind : c.kind,
+		used: undefined,
+		computed: undefined
+	}));
+	const outRows = kept.map((r) => ({ id: r.id, cells: r.cells }));
+	return {
+		part: {
+			rel: { info, table: { columns, rows: outRows } },
+			members: [...a.members, ...b.members],
+			rows: kept
+		},
+		view: { columns, rows: view }
+	};
+}
+
+/** Sorts rows by the ORDER BY keys (stable); returns each row with its keys. */
+function sortRows(
+	rows: OutRow[],
+	keyFns: ((r: OutRow) => Cell)[],
+	orderBy: OrderItem[],
+	dialect: Dialect
+): { r: OutRow; keys: Cell[] }[] {
+	const keyed = rows.map((r) => ({ r, keys: keyFns.map((f) => f(r)) }));
+	keyed.sort((a, b) => {
+		for (let k = 0; k < orderBy.length; k++) {
+			const o = orderBy[k];
+			const x = a.keys[k];
+			const y = b.keys[k];
+			if (x === null && y === null) continue;
+			if (x === null || y === null) {
+				// Default NULL position: PostgreSQL treats NULL as largest, SQLite/MySQL as smallest.
+				const nullsFirst = o.nulls
+					? o.nulls === 'first'
+					: dialect === 'postgres'
+						? o.desc
+						: !o.desc;
+				return (x === null ? -1 : 1) * (nullsFirst ? 1 : -1);
+			}
+			const c = compareValues(x, y, dialect);
+			if (c !== 0) return o.desc ? -c : c;
+		}
+		return 0; // stable: ties keep their order
+	});
+	return keyed;
+}
+
+function limitStep(
+	rows: OutRow[],
+	columns: StepColumn[],
+	limit: number,
+	offset = 0
+): { rows: OutRow[]; view: StepTable } {
+	const to = offset + limit;
+	return {
+		rows: rows.slice(offset, to),
+		view: {
+			columns,
+			rows: rows.map((r, i) => ({
+				id: r.id,
+				cells: r.out,
+				state: i >= offset && i < to ? 'kept' : 'dropped'
+			}))
+		}
+	};
+}
+
+/** A short label for a subquery column: "(SELECT AVG(price) …)". */
+function subLabel(e: SubqueryExpr, sql: string): string {
+	const text = sql.slice(e.span.start, e.span.end).replace(/\s+/g, ' ').trim();
+	const max = 28;
+	if (text.length <= max) return text;
+	return `${text.slice(0, max - 2).trimEnd()} …)`;
+}
+
+/** One SELECT: FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT. */
+function runSelect(stmt: SelectStmt, env: Env, scope: Scope): { steps: Step[]; result: Rel } {
+	const { dialect, sql } = env;
+	const depth = scope.depth;
 	const textOf = (span: Span) => sql.slice(span.start, span.end).trim();
 	const multi = stmt.joins.length > 0;
+	const steps: Step[] = [];
+	const push = (step: Omit<Step, 'depth' | 'stmt'>) => steps.push({ ...step, depth, stmt });
+
+	// --- subqueries ---
+	/** Runs a subquery for the current outer row; caches it (and shows its steps) if it doesn't use that row. */
+	function runSub(e: SubqueryExpr, outer: OuterLookup): QueryValues {
+		const cached = env.cache.get(e.query);
+		if (cached) return values(cached);
+		let correlated = false;
+		const r = runQuery(e.query, env, {
+			depth: depth + 1,
+			ctes: scope.ctes,
+			outer: (t, name) => {
+				const hit = outer(t, name);
+				if (hit) correlated = true;
+				return hit;
+			}
+		});
+		if (correlated) {
+			env.correlatedRuns++;
+		} else {
+			env.cache.set(e.query, r.result);
+			const subScope: StepScope = { kind: 'subquery' };
+			steps.push(...inScope(r.steps, subScope));
+			steps.push({
+				kind: 'subquery',
+				span: e.span,
+				view: plain(r.result.table),
+				out: plain(r.result.table),
+				depth: depth + 1,
+				scope: subScope,
+				sub: { kind: e.kind === 'subquery' ? 'scalar' : e.kind === 'exists' ? 'exists' : 'list' }
+			});
+		}
+		return values(r.result);
+	}
+	const values = (rel: Rel): QueryValues => ({
+		rows: rel.table.rows.map((r) => r.cells),
+		info: rel.info
+	});
 
 	// --- the working relation ---
 	const cols: RelCol[] = [];
 	const qualifiers: string[] = [];
-	function addTable(ref: TableRef, position?: number): TableDef {
-		const table = opts.tables.find((t) => t.name === ref.table);
-		if (!table) {
-			fail(
-				dialect === 'postgres'
-					? `relation "${ref.table}" does not exist`
-					: dialect === 'sqlite'
-						? `no such table: ${ref.table}`
-						: `Table '${ref.table}' doesn't exist`,
-				'runtime',
-				position
-			);
+	let derivedCount = 0;
+	function addTable(ref: TableRef, position?: number): Cell[][] {
+		let source: { columns: { name: string; info: ColInfo }[]; rows: Cell[][]; pk: string[] };
+		if (ref.subquery) {
+			if (!ref.alias && dialect === 'mysql') {
+				fail('Every derived table must have its own alias', 'runtime', position);
+			}
+			const r = runQuery(ref.subquery, env, {
+				depth: depth + 1,
+				ctes: scope.ctes,
+				outer: scope.outer
+			});
+			const derivedScope: StepScope = { kind: 'derived', name: ref.alias };
+			steps.push(...inScope(r.steps, derivedScope));
+			steps.push({
+				kind: 'subquery',
+				span: ref.subquerySpan,
+				view: plain(r.result.table),
+				out: plain(r.result.table),
+				depth: depth + 1,
+				scope: derivedScope,
+				sub: { kind: 'table', name: ref.alias }
+			});
+			source = {
+				columns: r.result.table.columns.map((c, i) => ({ name: c.name, info: r.result.info[i] })),
+				rows: r.result.table.rows.map((row) => row.cells),
+				pk: []
+			};
+		} else {
+			const cte = scope.ctes.get(ref.table);
+			const table = env.tables.find((t) => t.name === ref.table);
+			if (cte) {
+				source = {
+					columns: cte.table.columns.map((c, i) => ({ name: c.name, info: cte.info[i] })),
+					rows: cte.table.rows.map((row) => row.cells),
+					pk: []
+				};
+			} else if (table) {
+				source = {
+					columns: table.columns.map((c) => ({
+						name: c.name,
+						info: c.type === 'decimal' ? { type: c.type, scale: 2 } : { type: c.type }
+					})),
+					rows: table.rows,
+					pk: table.primaryKey
+				};
+			} else {
+				return fail(
+					dialect === 'postgres'
+						? `relation "${ref.table}" does not exist`
+						: dialect === 'sqlite'
+							? `no such table: ${ref.table}`
+							: `Table '${ref.table}' doesn't exist`,
+					'runtime',
+					position
+				);
+			}
 		}
-		const q = ref.alias ?? ref.table;
+		const q = ref.alias ?? (ref.subquery ? `(subquery ${++derivedCount})` : ref.table);
 		if (qualifiers.includes(q)) {
 			fail(
 				dialect === 'postgres'
@@ -237,46 +779,32 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 			);
 		}
 		qualifiers.push(q);
-		for (const c of table!.columns) {
+		for (const c of source.columns) {
 			cols.push({
 				qualifier: q,
-				table: table!,
 				name: c.name,
-				type: c.type,
+				info: c.info,
+				pk: source.pk,
 				step: {
 					name: c.name,
-					kind: KIND[c.type],
-					decimals: c.type === 'decimal' && dialect !== 'sqlite' ? 2 : undefined,
+					kind: KIND[c.info.type],
+					decimals:
+						c.info.type === 'decimal' && dialect !== 'sqlite' && c.info.scale !== undefined
+							? c.info.scale
+							: undefined,
 					table: multi ? q : undefined
 				}
 			});
 		}
-		return table!;
+		return source.rows;
 	}
-	function resolve(t: string | undefined, name: string): number {
-		if (t !== undefined && !qualifiers.includes(t)) {
-			fail(
-				dialect === 'postgres'
-					? `missing FROM-clause entry for table "${t}"`
-					: dialect === 'sqlite'
-						? `no such column: ${t}.${name}`
-						: `Unknown column '${t}.${name}' in 'field list'`
-			);
-		}
+	/** The column's index; undefined if it isn't in this query (it may be an outer query's). */
+	function find(t: string | undefined, name: string): number | undefined {
+		if (t !== undefined && !qualifiers.includes(t)) return undefined;
 		const hits: number[] = [];
 		cols.forEach((c, i) => {
 			if (c.name === name && (t === undefined || c.qualifier === t)) hits.push(i);
 		});
-		if (hits.length === 0) {
-			const full = t ? `${t}.${name}` : name;
-			fail(
-				dialect === 'postgres'
-					? `column ${t ? full : `"${name}"`} does not exist`
-					: dialect === 'sqlite'
-						? `no such column: ${full}`
-						: `Unknown column '${full}' in 'field list'`
-			);
-		}
 		if (hits.length > 1) {
 			fail(
 				dialect === 'postgres'
@@ -288,32 +816,94 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 		}
 		return hits[0];
 	}
+	function missing(t: string | undefined, name: string): never {
+		if (t !== undefined && !qualifiers.includes(t)) {
+			fail(
+				dialect === 'postgres'
+					? `missing FROM-clause entry for table "${t}"`
+					: dialect === 'sqlite'
+						? `no such column: ${t}.${name}`
+						: `Unknown column '${t}.${name}' in 'field list'`
+			);
+		}
+		const full = t ? `${t}.${name}` : name;
+		return fail(
+			dialect === 'postgres'
+				? `column ${t ? full : `"${name}"`} does not exist`
+				: dialect === 'sqlite'
+					? `no such column: ${full}`
+					: `Unknown column '${full}' in 'field list'`
+		);
+	}
+	function resolve(t: string | undefined, name: string): number {
+		const i = find(t, name);
+		if (i === undefined) {
+			if (scope.outer?.(t, name)) return -1;
+			missing(t, name);
+		}
+		return i!;
+	}
+	const valueAt = (row: Cell[], i: number) => ({ value: row[i] ?? null, ...cols[i].info });
 	const lookupIn =
-		(row: Cell[], used?: Set<number>): EvalContext['lookup'] =>
+		(row: Cell[], used?: Set<number>): Lookup =>
 		(t, name) => {
-			const i = resolve(t, name);
+			const i = find(t, name);
+			if (i === undefined) return scope.outer?.(t, name) ?? missing(t, name);
 			used?.add(i);
-			return { value: row[i] ?? null, type: cols[i].type };
+			return valueAt(row, i);
+		};
+	/** This query's row as the outer row of a subquery. */
+	const outerFor =
+		(row: Cell[]): OuterLookup =>
+		(t, name) => {
+			const i = find(t, name);
+			return i === undefined ? scope.outer?.(t, name) : valueAt(row, i);
 		};
 	const rowCtx = (row: Cell[], used?: Set<number>, clause?: string): EvalContext => ({
 		dialect,
 		lookup: lookupIn(row, used),
-		clause
+		clause,
+		query: (e) => runSub(e, outerFor(row))
 	});
 	const columnsWith = (used?: Set<number>): StepColumn[] =>
 		cols.map((c, i) => ({ ...c.step, used: used ? used.has(i) : undefined }));
-
-	const steps: Step[] = [];
+	/** Did a correlated subquery run while computing `f`? */
+	function watchCorrelated<R>(f: () => R): [R, boolean] {
+		const before = env.correlatedRuns;
+		const r = f();
+		return [r, env.correlatedRuns > before];
+	}
+	/** Columns with what each subquery in `e` gave per row (scalar value; EXISTS / IN: true/false). */
+	function subColumns(
+		e: Expr | undefined,
+		ctxs: EvalContext[]
+	): { cols: StepColumn[]; cells: Cell[][] } {
+		const subs = subqueriesIn(e);
+		const cells = ctxs.map((ctx) => subs.map((s) => out(evaluate(s, ctx), dialect)));
+		return {
+			cols: subs.map((s, k) => ({
+				name: subLabel(s, sql),
+				kind: kindOf(cells.map((c) => c[k])),
+				sub: true
+			})),
+			cells
+		};
+	}
 
 	// --- FROM ---
-	const first = addTable(stmt.from, stmt.spans.from?.start);
-	let rows: WorkRow[] = first.rows.map((r, id) => ({ id, source: [...r] }));
+	let rows: WorkRow[];
+	if (stmt.from) {
+		const first = addTable(stmt.from, stmt.spans.from?.start);
+		rows = first.map((r, id) => ({ id, source: [...r] }));
+	} else {
+		rows = [{ id: 0, source: [] }]; // SELECT 1 + 1: one row without columns
+	}
 	let nextId = rows.length;
 	const relation = (): StepTable => ({
 		columns: columnsWith(),
 		rows: rows.map((r) => ({ id: r.id, cells: r.source }))
 	});
-	steps.push({ kind: 'from', span: stmt.spans.from, view: relation(), out: relation() });
+	if (stmt.from) push({ kind: 'from', span: stmt.spans.from, view: relation(), out: relation() });
 
 	// --- JOIN ---
 	for (const j of stmt.joins) {
@@ -325,17 +915,17 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 			);
 		}
 		const leftWidth = cols.length;
-		const right = addTable(j, j.span.start);
+		const rightRows = addTable(j, j.span.start);
 		const used = new Set<number>();
 		const nullsLeft: Cell[] = Array(leftWidth).fill(null);
-		const nullsRight: Cell[] = Array(right.columns.length).fill(null);
+		const nullsRight: Cell[] = Array(cols.length - leftWidth).fill(null);
 		const kept: WorkRow[] = [];
 		const viewRows: StepRow[] = [];
 		const matchedRight = new Set<number>();
 		const outer = (side: 'left' | 'right') => j.type === 'full' || j.type === side;
 		for (const l of rows) {
 			let matches = 0;
-			right.rows.forEach((rr, ri) => {
+			rightRows.forEach((rr, ri) => {
 				const source = [...l.source, ...rr];
 				if (j.on && truth(evaluate(j.on, rowCtx(source, used, 'JOIN conditions'))) !== true) return;
 				matchedRight.add(ri);
@@ -350,11 +940,11 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 			}
 		}
 		// Report unknown columns in ON even when there is nothing to match.
-		if (j.on && (rows.length === 0 || right.rows.length === 0)) {
+		if (j.on && (rows.length === 0 || rightRows.length === 0)) {
 			evaluate(j.on, rowCtx(Array(cols.length).fill(null), used, 'JOIN conditions'));
 		}
 		if (j.type !== 'cross') {
-			right.rows.forEach((rr, ri) => {
+			rightRows.forEach((rr, ri) => {
 				if (matchedRight.has(ri)) return;
 				const source = [...nullsLeft, ...rr];
 				const id = nextId++;
@@ -363,7 +953,7 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 			});
 		}
 		rows = kept;
-		steps.push({
+		push({
 			kind: 'join',
 			span: j.span,
 			view: { columns: columnsWith(used), rows: viewRows },
@@ -377,19 +967,27 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 	if (stmt.where) {
 		const where = stmt.where;
 		const used = new Set<number>();
-		const verdicts = rows.map((r) => truth(evaluate(where, rowCtx(r.source, used, 'WHERE'))));
-		if (rows.length === 0) evaluate(where, rowCtx(nullRow(), used, 'WHERE'));
+		const [verdicts, correlated] = watchCorrelated(() => {
+			const v = rows.map((r) => truth(evaluate(where, rowCtx(r.source, used, 'WHERE'))));
+			if (rows.length === 0) evaluate(where, rowCtx(nullRow(), used, 'WHERE'));
+			return v;
+		});
+		const subs = subColumns(
+			where,
+			rows.map((r) => rowCtx(r.source))
+		);
 		const view: StepTable = {
-			columns: columnsWith(used),
+			// Subquery values first, next to the verdict: the relation can be wide.
+			columns: [...subs.cols, ...columnsWith(used)],
 			rows: rows.map((r, i) => ({
 				id: r.id,
-				cells: r.source,
+				cells: [...subs.cells[i], ...r.source],
 				verdict: verdicts[i],
 				state: verdicts[i] === true ? 'kept' : 'dropped'
 			}))
 		};
 		rows = rows.filter((_, i) => verdicts[i] === true);
-		steps.push({ kind: 'where', span: stmt.spans.where, view, out: relation() });
+		push({ kind: 'where', span: stmt.spans.where, view, out: relation(), correlated });
 	}
 
 	// --- GROUP BY ---
@@ -431,10 +1029,10 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 			if (g.kind !== 'column') return false;
 			const gi = resolve(g.table, g.name);
 			if (gi === i) return true;
+			if (gi < 0) return false;
 			const gc = cols[gi];
 			const c = cols[i];
-			const pk = c.table.primaryKey;
-			return gc.qualifier === c.qualifier && pk.length === 1 && pk[0] === gc.name;
+			return gc.qualifier === c.qualifier && c.pk.length === 1 && c.pk[0] === gc.name;
 		});
 	}
 	function checkGrouped(e: Expr, where: string) {
@@ -443,7 +1041,7 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 		if (e.kind === 'agg') return;
 		if (e.kind === 'column') {
 			const i = resolve(e.table, e.name);
-			if (groupedColumn(i)) return;
+			if (i < 0 || groupedColumn(i)) return; // an outer query's column is one value here
 			const full = `${cols[i].qualifier}.${e.name}`;
 			fail(
 				dialect === 'postgres'
@@ -495,7 +1093,7 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 					}))
 				)
 			};
-			steps.push({
+			push({
 				kind: 'groupBy',
 				span: stmt.spans.groupBy,
 				view,
@@ -539,14 +1137,13 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 							? `misuse of aggregate function ${e.name}()`
 							: 'Invalid use of group function'
 				);
+			const argCtx = (row: Cell[]): EvalContext => ({
+				...rowCtx(row, used),
+				aggregate: nested
+			});
 			if (!e.arg) return T(g.rows.length, true);
-			let vals = g.rows
-				.map((r) =>
-					evalTyped(e.arg!, { dialect, lookup: lookupIn(r.source, used), aggregate: nested })
-				)
-				.filter((t) => t.v !== null);
-			if (g.rows.length === 0)
-				evalTyped(e.arg, { dialect, lookup: lookupIn(nullRow(), used), aggregate: nested });
+			let vals = g.rows.map((r) => evalTyped(e.arg!, argCtx(r.source))).filter((t) => t.v !== null);
+			if (g.rows.length === 0) evalTyped(e.arg, argCtx(nullRow()));
 			if (e.distinct) {
 				const seen = new Set<string>();
 				vals = vals.filter((t) => {
@@ -588,8 +1185,7 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 		};
 	}
 	const groupCtx = (g: Group, used?: Set<number>): EvalContext => ({
-		dialect,
-		lookup: lookupIn(representative(g), used),
+		...rowCtx(representative(g), used),
 		aggregate: aggregateOver(g, used)
 	});
 	const groupedRows = (): StepRow[] =>
@@ -603,14 +1199,20 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 		for (const a of aggregatesIn(having)) {
 			if (!aggs.some((b) => textOf(b.span) === textOf(a.span))) aggs.push(a);
 		}
-		const results = groups.map((g) => {
-			const ctx = groupCtx(g);
-			return {
-				g,
-				verdict: truth(evaluate(having, ctx)),
-				values: aggs.map((a) => out(evalTyped(a, ctx).v, dialect))
-			};
-		});
+		const [results, correlated] = watchCorrelated(() =>
+			groups.map((g) => {
+				const ctx = groupCtx(g);
+				return {
+					g,
+					verdict: truth(evaluate(having, ctx)),
+					values: aggs.map((a) => out(evalTyped(a, ctx).v, dialect))
+				};
+			})
+		);
+		const subs = subColumns(
+			having,
+			groups.map((g) => groupCtx(g))
+		);
 		const columns: StepColumn[] = [
 			...groupExprs.map((g, k) => ({
 				name: g.kind === 'column' ? g.name : textOf(stmt.groupSpans[k]),
@@ -620,31 +1222,35 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 				name: textOf(a.span),
 				kind: kindOf(results.map((r) => r.values[k])),
 				computed: true
-			}))
+			})),
+			...subs.cols
 		];
 		const view: StepTable = {
 			columns,
-			rows: results.map(({ g, verdict, values }) => ({
+			rows: results.map(({ g, verdict, values: v }, i) => ({
 				id: g.id,
-				cells: [...g.keys, ...values],
+				cells: [...g.keys, ...v, ...subs.cells[i]],
 				verdict,
 				state: verdict === true ? 'kept' : 'dropped'
 			}))
 		};
 		groups = results.filter((r) => r.verdict === true).map((r) => r.g);
-		steps.push({
+		push({
 			kind: 'having',
 			span: stmt.spans.having,
 			view,
 			out: { columns: columnsWith(), rows: groupedRows() },
-			groups: results.length
+			groups: results.length,
+			correlated
 		});
 	}
 
 	// --- SELECT ---
 	const used = new Set<number>();
 	const outCols: StepColumn[] = [];
-	const producers: ((ctx: EvalContext) => Cell)[] = [];
+	/** Plain columns keep their type; computed ones get it from their values. */
+	const srcInfo: (ColInfo | undefined)[] = [];
+	const producers: ((ctx: EvalContext) => Typed)[] = [];
 	for (const item of stmt.items) {
 		if (item.kind === 'star') {
 			if (item.table !== undefined && !qualifiers.includes(item.table)) {
@@ -654,19 +1260,32 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 						: `no such table: ${item.table}`
 				);
 			}
+			if (!stmt.from) {
+				fail(
+					dialect === 'postgres'
+						? 'SELECT * with no tables specified is not valid'
+						: dialect === 'sqlite'
+							? 'no tables specified'
+							: 'No tables used'
+				);
+			}
 			cols.forEach((c, i) => {
 				if (item.table !== undefined && c.qualifier !== item.table) return;
 				if (grouped)
 					checkGrouped({ kind: 'column', table: c.qualifier, name: c.name }, 'SELECT list');
 				used.add(i);
 				outCols.push({ ...c.step });
-				producers.push((ctx) => ctx.lookup(c.qualifier, c.name).value);
+				srcInfo.push(c.info);
+				producers.push((ctx) =>
+					evalTyped({ kind: 'column', table: c.qualifier, name: c.name }, ctx)
+				);
 			});
 			continue;
 		}
 		const e = item.expr;
 		if (grouped) checkGrouped(e, 'SELECT list');
 		const srcIndex = e.kind === 'column' ? resolve(e.table, e.name) : -1;
+		const src = srcIndex >= 0 ? cols[srcIndex] : undefined;
 		const name =
 			item.alias ??
 			(dialect === 'postgres'
@@ -676,49 +1295,61 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 					: textOf(item.span));
 		outCols.push({
 			name,
-			kind: srcIndex >= 0 ? cols[srcIndex].step.kind : 'other',
-			decimals: srcIndex >= 0 ? cols[srcIndex].step.decimals : undefined,
+			kind: src ? src.step.kind : 'other',
+			decimals: src?.step.decimals,
 			computed: e.kind !== 'column',
-			table: srcIndex >= 0 ? cols[srcIndex].step.table : undefined
+			table: src?.step.table
 		});
-		producers.push((ctx) => out(evaluate(e, ctx), dialect));
+		srcInfo.push(src?.info);
+		producers.push((ctx) => evalTyped(e, ctx));
 	}
 
+	const typedRows: Typed[][] = [];
 	let outRows: OutRow[];
 	let selectView: StepTable;
-	if (grouped) {
-		outRows = groups.map((g) => ({
-			id: g.id,
-			out: producers.map((p) => p(groupCtx(g, used))),
-			ctx: () => groupCtx(g)
-		}));
-		selectView = { columns: columnsWith(used), rows: groupedRows() };
-	} else {
-		outRows = rows.map((r) => ({
-			id: r.id,
-			out: producers.map((p) => p(rowCtx(r.source, used, 'SELECT'))),
-			ctx: () => rowCtx(r.source, undefined, 'ORDER BY')
-		}));
-		// Evaluate once on an empty table too, so unknown columns are reported even without rows.
-		if (rows.length === 0) producers.forEach((p) => p(rowCtx(nullRow(), used, 'SELECT')));
-		selectView = {
-			columns: columnsWith(used),
-			rows: rows.map((r) => ({ id: r.id, cells: r.source }))
-		};
-	}
+	const produce = (ctx: EvalContext, id: number, later: () => EvalContext): OutRow => {
+		const typed = producers.map((p) => p(ctx));
+		typedRows.push(typed);
+		return { id, out: typed.map((t) => out(t.v, dialect)), ctx: later };
+	};
+	const [, selectCorrelated] = watchCorrelated(() => {
+		if (grouped) {
+			outRows = groups.map((g) => produce(groupCtx(g, used), g.id, () => groupCtx(g)));
+			selectView = { columns: columnsWith(used), rows: groupedRows() };
+		} else {
+			outRows = rows.map((r) =>
+				produce(rowCtx(r.source, used, 'SELECT'), r.id, () =>
+					rowCtx(r.source, undefined, 'ORDER BY')
+				)
+			);
+			// Evaluate once on an empty table too, so unknown columns are reported even without rows.
+			if (rows.length === 0) producers.forEach((p) => p(rowCtx(nullRow(), used, 'SELECT')));
+			selectView = {
+				columns: columnsWith(used),
+				rows: rows.map((r) => ({ id: r.id, cells: r.source }))
+			};
+		}
+	});
+	outRows = outRows!;
 	outCols.forEach((c, i) => {
 		if (c.kind === 'other') c.kind = kindOf(outRows.map((r) => r.out[i]));
+	});
+	const outInfo: ColInfo[] = outCols.map((_, i) => {
+		if (srcInfo[i]) return srcInfo[i]!;
+		const t = typedRows.find((row) => row[i].v !== null)?.[i] ?? typedRows[0]?.[i];
+		return t ? infoOf(t, dialect) : { type: 'text' };
 	});
 	const project = (): StepTable => ({
 		columns: outCols,
 		rows: outRows.map((r) => ({ id: r.id, cells: r.out }))
 	});
-	steps.push({
+	push({
 		kind: 'select',
 		span: stmt.spans.select,
-		view: selectView,
+		view: selectView!,
 		out: project(),
-		groups: grouped ? groups.length : undefined
+		groups: grouped ? groups.length : undefined,
+		correlated: selectCorrelated
 	});
 
 	// --- DISTINCT ---
@@ -734,7 +1365,7 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 			return { id: r.id, cells: r.out, state: 'duplicate', duplicateOf: first };
 		});
 		outRows = outRows.filter((_, i) => viewRows[i].state === 'kept');
-		steps.push({
+		push({
 			kind: 'distinct',
 			span: stmt.spans.select,
 			view: { columns: outCols, rows: viewRows },
@@ -781,34 +1412,14 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 				extra: true
 			});
 			extraKeys.push(k);
-			return (r: OutRow) => out(evaluate(e, r.ctx()), dialect);
+			return (r: OutRow) => out(evaluate(e, r.ctx!()), dialect);
 		});
-		const keyed = outRows.map((r) => ({ r, keys: keyFns.map((f) => f(r)) }));
+		const keyed = sortRows(outRows, keyFns, stmt.orderBy, dialect);
 		extras.forEach((c, x) => {
 			if (c.kind === 'other') c.kind = kindOf(keyed.map((k) => k.keys[extraKeys[x]]));
 		});
-		keyed.sort((a, b) => {
-			for (let k = 0; k < stmt.orderBy.length; k++) {
-				const o = stmt.orderBy[k];
-				const x = a.keys[k];
-				const y = b.keys[k];
-				if (x === null && y === null) continue;
-				if (x === null || y === null) {
-					// Default NULL position: PostgreSQL treats NULL as largest, SQLite/MySQL as smallest.
-					const nullsFirst = o.nulls
-						? o.nulls === 'first'
-						: dialect === 'postgres'
-							? o.desc
-							: !o.desc;
-					return (x === null ? -1 : 1) * (nullsFirst ? 1 : -1);
-				}
-				const c = compareValues(x, y, dialect);
-				if (c !== 0) return o.desc ? -c : c;
-			}
-			return 0; // stable: ties keep their order
-		});
 		outRows = keyed.map((k) => k.r);
-		steps.push({
+		push({
 			kind: 'orderBy',
 			span: stmt.spans.orderBy,
 			view: {
@@ -824,23 +1435,18 @@ export function runTeach(sql: string, opts: TeachOptions): TeachRun {
 
 	// --- LIMIT / OFFSET ---
 	if (stmt.limit !== undefined) {
-		const from = stmt.offset ?? 0;
-		const to = from + stmt.limit;
-		const viewRows: StepRow[] = outRows.map((r, i) => ({
-			id: r.id,
-			cells: r.out,
-			state: i >= from && i < to ? 'kept' : 'dropped'
-		}));
-		outRows = outRows.slice(from, to);
-		steps.push({
+		const r = limitStep(outRows, outCols, stmt.limit, stmt.offset);
+		outRows = r.rows;
+		push({
 			kind: 'limit',
 			span: stmt.spans.limit,
-			view: { columns: outCols, rows: viewRows },
-			out: project()
+			view: r.view,
+			out: project(),
+			offset: stmt.offset
 		});
 	}
 
-	return { stmt, steps, result: project() };
+	return { steps, result: { table: project(), info: outInfo } };
 }
 
 /** The final result in the engines' format, for comparison in tests. */

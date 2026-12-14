@@ -1,11 +1,26 @@
 // Expression evaluation with SQL's three-valued logic and the dialect rules the engines differ on.
 import type { ColType } from '../dataset/types.ts';
 import type { Cell, Dialect } from '../types.ts';
-import type { CastType, Expr } from './ast.ts';
+import type { CastType, Expr, SubqueryExpr } from './ast.ts';
 import { TeachError } from './lexer.ts';
 
-/** Resolves a column reference to its value in the current row and the column's declared type. */
-export type Lookup = (table: string | undefined, name: string) => { value: Cell; type: ColType };
+/**
+ * A column's type as the evaluator needs it: the declared type, and for decimals the number of
+ * digits PostgreSQL/MySQL keep (NUMERIC(10,2) → 2; none for a computed AVG).
+ */
+export interface ColInfo {
+	type: ColType;
+	scale?: number;
+}
+
+/** Resolves a column reference to its value in the current row and the column's type. */
+export type Lookup = (table: string | undefined, name: string) => { value: Cell } & ColInfo;
+
+/** What a subquery returned: its rows, and the type of each column. */
+export interface QueryValues {
+	rows: Cell[][];
+	info: ColInfo[];
+}
 
 /**
  * A value plus what the engines know about its type: `int` decides whether `/` divides whole numbers,
@@ -34,6 +49,8 @@ export interface EvalContext {
 	aggregate?: (e: AggExpr) => Typed;
 	/** Where aggregates aren't allowed, the clause for the error message (default: WHERE). */
 	clause?: string;
+	/** Runs a subquery (with the current row as its outer row). */
+	query?: (e: SubqueryExpr) => QueryValues;
 }
 
 type Truth = boolean | null;
@@ -116,16 +133,65 @@ export function evalTyped(e: Expr, ctx: EvalContext): Typed {
 		case 'literal':
 			return T(e.value, typeof e.value === 'number' && Number.isInteger(e.value) && !e.decimal);
 		case 'column': {
-			const { value, type } = ctx.lookup(e.table, e.name);
-			if (type === 'int') return T(value, true);
-			if (type === 'date') return T(value, false, undefined, true);
-			if (type === 'decimal') {
-				// SQLite stores 15.00 in a NUMERIC column as the integer 15; PostgreSQL keeps NUMERIC(10,2).
-				if (ctx.dialect === 'sqlite')
-					return T(value, typeof value === 'number' && Number.isInteger(value));
-				return T(value, false, 2);
+			const { value, ...info } = ctx.lookup(e.table, e.name);
+			return typedValue(value, info, ctx.dialect);
+		}
+		case 'subquery': {
+			const r = runSubquery(e, ctx);
+			const width = r.info.length;
+			if (width !== 1) {
+				throw new TeachError(
+					ctx.dialect === 'postgres'
+						? 'subquery must return only one column'
+						: ctx.dialect === 'sqlite'
+							? `sub-select returns ${width} columns - expected 1`
+							: 'Operand should contain 1 column(s)',
+					'runtime'
+				);
 			}
-			return T(value);
+			// SQLite quietly takes the first row; PostgreSQL and MySQL refuse more than one.
+			if (r.rows.length > 1 && ctx.dialect !== 'sqlite') {
+				throw new TeachError(
+					ctx.dialect === 'postgres'
+						? 'more than one row returned by a subquery used as an expression'
+						: 'Subquery returns more than 1 row',
+					'runtime'
+				);
+			}
+			if (r.rows.length === 0) return T(null, r.info[0].type === 'int');
+			return typedValue(r.rows[0][0], r.info[0], ctx.dialect);
+		}
+		case 'exists':
+			return T(runSubquery(e, ctx).rows.length > 0);
+		case 'inQuery': {
+			const q = e.query;
+			if (
+				ctx.dialect === 'mysql' &&
+				(q.limit !== undefined || q.selects.some((s) => s.limit !== undefined))
+			) {
+				throw new TeachError(
+					"This version of MySQL doesn't yet support 'LIMIT & IN/ALL/ANY/SOME subquery'",
+					'runtime'
+				);
+			}
+			const v = evaluate(e.expr, ctx);
+			const r = runSubquery(e, ctx);
+			if (r.info.length !== 1) {
+				throw new TeachError(
+					ctx.dialect === 'postgres'
+						? 'subquery has too many columns'
+						: ctx.dialect === 'sqlite'
+							? `sub-select returns ${r.info.length} columns - expected 1`
+							: 'Operand should contain 1 column(s)',
+					'runtime'
+				);
+			}
+			const res = inList(
+				v,
+				r.rows.map((row) => row[0]),
+				ctx.dialect
+			);
+			return T(e.not ? not3(res) : res);
 		}
 		case 'unary': {
 			const x = evalTyped(e.expr, ctx);
@@ -152,18 +218,14 @@ export function evalTyped(e: Expr, ctx: EvalContext): Typed {
 		}
 		case 'in': {
 			const v = evaluate(e.expr, ctx);
-			let r: Truth = false;
-			if (v === null) r = null;
-			else {
-				for (const item of e.list) {
-					const x = evaluate(item, ctx);
-					if (x === null) r = r === true ? true : null;
-					else if (compareValues(v, x, ctx.dialect) === 0) {
-						r = true;
-						break;
-					}
-				}
-			}
+			const r =
+				v === null
+					? null
+					: inList(
+							v,
+							e.list.map((item) => evaluate(item, ctx)),
+							ctx.dialect
+						);
 			return T(e.not ? not3(r) : r);
 		}
 		case 'like': {
@@ -242,6 +304,39 @@ export function evalTyped(e: Expr, ctx: EvalContext): Typed {
 				'runtime'
 			);
 	}
+}
+
+/** A stored value with the type information of its column. */
+export function typedValue(value: Cell, info: ColInfo, dialect: Dialect): Typed {
+	switch (info.type) {
+		case 'int':
+			return T(value, true);
+		case 'date':
+			return T(value, false, undefined, true);
+		case 'decimal':
+			// SQLite stores 15.00 in a NUMERIC column as the integer 15; PostgreSQL keeps NUMERIC(10,2).
+			if (dialect === 'sqlite')
+				return T(value, typeof value === 'number' && Number.isInteger(value));
+			return T(value, false, info.scale);
+		default:
+			return T(value);
+	}
+}
+
+function runSubquery(e: SubqueryExpr, ctx: EvalContext): QueryValues {
+	if (!ctx.query) throw new TeachError("The visualiser can't run a subquery here", 'unsupported');
+	return ctx.query(e);
+}
+
+/** x IN (a, b, …): TRUE if one is equal, else NULL if one is NULL, else FALSE. */
+function inList(v: Cell, list: Cell[], dialect: Dialect): Truth {
+	if (v === null) return null;
+	let r: Truth = false;
+	for (const x of list) {
+		if (x === null) r = null;
+		else if (compareValues(v, x, dialect) === 0) return true;
+	}
+	return r;
 }
 
 function and3(a: Truth, b: Truth): Truth {

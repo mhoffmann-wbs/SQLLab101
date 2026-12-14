@@ -117,6 +117,47 @@ export default {
 		'SELECT baut jetzt eine Zeile pro Gruppe: Eine gruppierte Spalte hat in der ganzen Gruppe denselben Wert, und ein Aggregat wie COUNT(*) fasst ihre Zeilen zusammen.',
 	'step.explainSelectAll':
 		'Ohne GROUP BY fassen die Aggregate alle Zeilen zu einer einzigen Ergebniszeile zusammen.',
+	'step.subResult': 'Ergebnis',
+	'step.scopeSubquery': 'Unterabfrage',
+	'step.scopeDerived': 'Unterabfrage {name}',
+	'step.scopeBranch': 'Abfrage {n}',
+	'step.theSubquery': 'der Unterabfrage',
+	'step.enterCte': 'Zuerst wird die CTE {name} berechnet, wie eine eigene Abfrage.',
+	'step.enterSubquery': 'Die Unterabfrage läuft zuerst, wie eine eigene Abfrage.',
+	'step.enterBranch': 'Jede Abfrage läuft zuerst für sich. Das ist Abfrage {n}.',
+	'step.explainSubCte':
+		'Die CTE {name} ist fertig: {n} Zeilen. Ab jetzt kann die Abfrage {name} wie eine Tabelle lesen.',
+	'step.explainSubTable':
+		'Die Unterabfrage liefert {n} Zeilen. Die äußere Abfrage liest sie wie eine Tabelle namens {name}.',
+	'step.explainSubTableNoName':
+		'Die Unterabfrage liefert {n} Zeilen. Die äußere Abfrage liest sie wie eine Tabelle.',
+	'step.explainSubScalar':
+		'Die Unterabfrage liefert einen Wert: {v}. Die äußere Abfrage setzt ihn an die Stelle der Unterabfrage.',
+	'step.explainSubScalarNone': 'Die Unterabfrage liefert keine Zeile, ihr Wert ist also NULL.',
+	'step.explainSubScalarMany':
+		'Sie liefert {n} Zeilen. SQLite nimmt stillschweigend die erste; PostgreSQL und MySQL melden einen Fehler.',
+	'step.explainSubList':
+		'Die Unterabfrage liefert eine Liste mit {n} Werten. IN prüft jede Zeile gegen diese Liste.',
+	'step.explainSubExistsTrue': 'Die Unterabfrage findet {n} Zeilen, EXISTS ist also TRUE.',
+	'step.explainSubExistsFalse': 'Die Unterabfrage findet keine Zeilen, EXISTS ist also FALSE.',
+	'step.explainCorrelated':
+		'Die Unterabfrage liest eine Spalte der äußeren Zeile, deshalb läuft sie für jede Zeile neu (eine korrelierte Unterabfrage). Die Spalte Unterabfrage zeigt, was sie für jede Zeile geliefert hat.',
+	'step.explainCorrelatedSelect':
+		'Die Unterabfrage liest eine Spalte der äußeren Zeile, deshalb läuft sie für jede Zeile neu (eine korrelierte Unterabfrage).',
+	'step.explainUnion':
+		'UNION stapelt die Zeilen beider Abfragen ({a} + {b}) und entfernt Duplikate: {k} Zeilen bleiben.',
+	'step.explainUnionAll':
+		'UNION ALL stapelt die Zeilen beider Abfragen: {a} + {b} = {k} Zeilen. Duplikate bleiben.',
+	'step.explainIntersect':
+		'INTERSECT behält die Zeilen der linken Abfrage, die auch in der rechten vorkommen: {k} Zeilen. Mit den Zeilen der rechten Abfrage wird nur verglichen.',
+	'step.explainExcept':
+		'EXCEPT behält die Zeilen der linken Abfrage, die in der rechten nicht vorkommen: {k} Zeilen. Mit den Zeilen der rechten Abfrage wird nur verglichen.',
+	'step.explainSetopAll':
+		'Mit ALL zählen Duplikate: Jede Zeile der rechten Abfrage passt nur zu einer Zeile der linken.',
+	'step.explainSetopNames': 'Die Spaltennamen kommen aus der ersten Abfrage.',
+	'table.source': 'Abfrage',
+	'table.subquery': 'Unterabfrage',
+	'table.lookup': 'nur verglichen',
 	'table.group': 'Gruppe',
 	'table.padded': 'mit NULL aufgefüllt',
 	'table.from': 'aus {table}',
