@@ -153,16 +153,28 @@ Learned in Phases 1–2 (use in the content):
 - Later: "state" goals for DML/DDL missions (chapter 11+): a check query on your database vs the same query after
   the reference solution on a scratch database. A "step through your query" StepPlayer on mission pages.
 
-### Phase 4 – Chapters 4–7 (NULL, functions, aggregation, JOINs) + their missions
+### Phase 4 – Chapters 4–7 (NULL, functions, aggregation, JOINs) + their missions ✅ (2026-12-14)
 
 - [x] Chapter 4 (NULL), 3 modules in EN/DE: null/{what-is-null, is-null, coalesce} (module-local three-valued
       TruthTable3), 2 missions (`null-customer-gaps`, `null-price-list`). No teaching-engine changes needed.
       New dialect features `nullSafeEqual` (IS DISTINCT FROM / `<=>`) and `concatNull` (CONCAT skips NULL except
       in MySQL). New `SqlSnippet.mysqlEquivalent`: the PostgreSQL query that MySQL mode runs when the PostgreSQL
       text would give a different result than MySQL.
-- [ ] Chapter 5 (functions & expressions): teaching engine needs CASE, CAST and more string/number/date functions
-- [ ] Chapter 6 (aggregation): teaching engine needs aggregates, GROUP BY, HAVING (new step kinds + GroupBuckets)
-- [ ] Chapter 7 (JOINs): teaching engine needs JOIN steps (row-matching visual)
+- [x] Teaching engine for chapters 5–7: CASE, CAST/`::`, text/number/date functions per dialect, aggregates,
+      GROUP BY/HAVING (group and having steps; grouping rules per dialect), joins (inner/left/right/full/cross,
+      self; join step with kept/padded/dropped rows). StepPlayer takes per-dialect snippets (date examples).
+      Dialect features `castInt`, `roundFloat`, `textLength`, `leftChars`, `dateDiff`, `bareColumns`,
+      `aliasInHaving`; `addDays` now uses `date + 7` for PostgreSQL.
+- [x] Chapter 5, 4 modules: functions/{text-functions, numbers, dates, case}; missions `functions-shelf-labels`,
+      `functions-dispatch-desk`
+- [x] Chapter 6, 4 modules: aggregation/{aggregates, group-by, having, execution-order}; missions
+      `aggregation-shop-figures`, `aggregation-restock`
+- [x] Chapter 7, 5 modules: joins/{inner-join, left-join, right-full-join, self-cross-join, multiple-joins};
+      missions `joins-shelf-check`, `joins-who-ordered-what`
+- Later: teaching engine gaps found while writing: SQLite accepts SELECT aliases in WHERE and HAVING
+  (`WHERE d > 40` for `price * 2 AS d`), and treats `JOIN` without `ON` as a cross join; the visualiser
+  reports errors there. A dedicated row-matching visual for joins (two tables with lines) beyond the step table;
+  a module-local "written vs logical order" component for `aggregation/execution-order`.
 
 ### Phase 5 – Chapters 8–10 (subqueries/CTEs, set operations, window functions) + their missions
 
