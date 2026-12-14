@@ -173,13 +173,16 @@
 			{#if message?.kind === 'reached'}
 				<p class="msg reached">
 					<span aria-hidden="true">✓</span>
-					{message.goals.length === 1
-						? t(lang, 'missions.reached', { goal: label(message.goals[0]) })
-						: t(lang, 'missions.reachedMany', { n: message.goals.length })}
+					<RichText
+						inline
+						text={message.goals.length === 1
+							? t(lang, 'missions.reached', { goal: label(message.goals[0]) })
+							: t(lang, 'missions.reachedMany', { n: message.goals.length })}
+					/>
 				</p>
 			{:else if message?.kind === 'feedback'}
 				<p class="msg hint">
-					{feedbackText(message.feedback)}
+					<RichText inline text={feedbackText(message.feedback)} />
 					{#if changed && !stateGoals.length}{t(lang, 'missions.changed')}{/if}
 				</p>
 			{:else if message?.kind === 'restarted'}

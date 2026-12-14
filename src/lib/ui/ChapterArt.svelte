@@ -53,6 +53,21 @@
 		<!-- a frame slides over the rows; every row stays -->
 		<TableArt x={40} cols={4} rows={5} cellW={36} pickCols={[3]} />
 		<rect class="guide move" style="--y1: 34px" x="34" y="26" width="168" height="37" rx="4" />
+	{:else if chapter === 'changing-data'}
+		<!-- one row changes, one is deleted, a new one arrives at the bottom -->
+		<TableArt x={40} cols={4} rows={4} cellW={40} pickRows={[1]} dropRows={[3]} />
+		<rect class="guide" x="36" y="94" width="174" height="20" rx="4" />
+		{#each [0, 1, 2, 3] as c (c)}
+			<rect
+				class="soft cell turn"
+				style="--to: var(--series-3); --i: {c + 4}"
+				x={40 + c * 43}
+				y="97"
+				width="40"
+				height="14"
+				rx="2"
+			/>
+		{/each}
 	{:else}
 		<TableArt />
 	{/if}

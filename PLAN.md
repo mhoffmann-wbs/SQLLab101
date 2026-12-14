@@ -216,7 +216,9 @@ Learned in Phases 1–2 (use in the content):
       constraints NOT NULL / primary key / UNIQUE (MySQL case-insensitive) / foreign keys (both directions)
       with each dialect's message. Crosscheck compares the table after the change and the row count.
       Later: RETURNING, ON CONFLICT / ON DUPLICATE KEY, UPDATE … FROM, DEFAULT.
-- [ ] Chapter 11, 4 modules: changing-data/{insert, update, delete, upsert}; 2 missions with state goals
+- [x] Chapter 11, 4 modules: changing-data/{insert, update, delete, upsert} (every data-changing panel is
+      `fresh`; upsert without a step-through); missions `changing-data-delivery-day`,
+      `changing-data-spring-cleaning` (state goals). Chapter tile art. Mission messages render `code`.
 - [ ] Chapter 12: creating tables (CREATE TABLE, types, constraints, keys, ALTER/DROP) + missions
 - [ ] Chapter 13: modelling & normalisation + missions
 - [ ] Chapter 14: indexes & EXPLAIN + missions
@@ -233,3 +235,8 @@ _(Ideas for second/third examples inside existing modules go here.)_
 - `subqueries/with-ctes`: a CTE used twice (per_customer joined and in a MAX subquery); WITH RECURSIVE
   (needs teaching-engine support).
 - `subqueries/correlated-exists`: the most expensive book per category as its own step-through.
+- `changing-data/insert`: INSERT … VALUES with a `RETURNING` clause (new ids back); inserting a whole order (orders + order_items) step by step.
+- `changing-data/upsert`: a StepPlayer for ON CONFLICT … DO UPDATE (needs teaching-engine support); a counter upsert (`stock = books.stock + excluded.stock`).
+- `changing-data/update`: SET with CASE (`price = CASE WHEN stock = 0 THEN price * 0.8 ELSE price END`); UPDATE … FROM / correlated
+  UPDATE (`SET price = (SELECT …)`) once MySQL/PostgreSQL syntax differences have a feature entry.
+- `changing-data/delete`: deleting duplicates (keep the lowest id); NOT EXISTS version as its own step-through.

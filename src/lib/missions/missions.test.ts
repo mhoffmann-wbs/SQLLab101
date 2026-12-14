@@ -157,3 +157,33 @@ describe('feedback', () => {
 		expect(feedback(open, [], expected, 'postgres')).toEqual({ kind: 'noResult' });
 	});
 });
+
+describe('state goals', () => {
+	const m = missions.find((x) => x.id === 'changing-data-delivery-day')!;
+	it('are not reached by a change that hits too many rows, and say so', async () => {
+		const expected = await expectedFor(m, 'sqlite');
+		await fresh('sqlite');
+		const results = await run('sqlite', 'UPDATE books SET stock = 5');
+		expect(await play(m, 'sqlite', 'SELECT 1', expected)).not.toContain('restock');
+		expect(feedback(m.goals, results, expected, 'sqlite')).toMatchObject({
+			kind: 'state',
+			goal: { id: 'author' },
+			changed: true
+		});
+		expect(feedback(m.goals, await run('sqlite', 'SELECT 1'), expected, 'sqlite')).toMatchObject({
+			kind: 'state',
+			changed: false
+		});
+	});
+	it('are reached in any order once the data matches', async () => {
+		const expected = await expectedFor(m, 'postgres');
+		await fresh('postgres');
+		const reached = await play(
+			m,
+			'postgres',
+			"UPDATE books SET price = price * 1.1 WHERE category_id = 4; INSERT INTO authors VALUES (9, 'Ines Duarte', 'Portugal', 1993)",
+			expected
+		);
+		expect(reached).toEqual(['author', 'cooking']);
+	});
+});
