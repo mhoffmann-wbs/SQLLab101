@@ -19,5 +19,5 @@ describe('module registry', () => {
 				await expect(loadContent(m, lang)).resolves.toBeTruthy();
 			}
 		}
-	});
+	}, 60_000); // compiles every module; slow on CI
 });
