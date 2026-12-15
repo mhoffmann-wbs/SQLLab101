@@ -170,6 +170,8 @@ svg.art {
 }
 .art .wire {
 	stroke-dasharray: 1;
+	/* A round cap would leave a dot where the hidden (zero-length) dash ends. */
+	stroke-linecap: butt;
 }
 
 .tile:is(:hover, :focus-visible) .art .move {

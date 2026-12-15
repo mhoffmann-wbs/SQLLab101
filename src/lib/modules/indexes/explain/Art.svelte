@@ -1,29 +1,70 @@
-<!-- Tile illustration: a query plan as indented lines; hovering marks the full scan in the plan (see art.css). -->
+<!-- Tile illustration (phases): a query plan as indented lines that appear top to bottom; the full scan at the end
+	turns red, an index appears on the right, and the scan line shrinks to a short green index lookup. -->
 <script lang="ts">
-	import { ART_H, ART_W } from '#lib/ui/art.ts';
+	import { ART_H, ART_W, range } from '#lib/ui/art.ts';
+	import { ArtPhases } from '#lib/ui/artPhases.svelte.ts';
 
-	// [indent, width, highlighted on hover]
-	const lines: [number, number, boolean][] = [
-		[0, 150, false],
-		[22, 120, false],
-		[44, 80, false],
-		[22, 110, true],
-		[44, 90, true]
+	const art = new ArtPhases(() => 6);
+	const p = $derived(art.phase);
+	// [indent, width, phase in which the line appears]
+	const LINES: [number, number, number][] = [
+		[0, 150, 1],
+		[22, 120, 2],
+		[44, 96, 2],
+		[22, 110, 3],
+		[44, 100, 3]
 	];
+	const SCAN = 4;
+	const y = (i: number) => 14 + i * 19;
 </script>
 
-<svg class="art" viewBox="0 0 {ART_W} {ART_H}" aria-hidden="true" focusable="false">
-	{#each lines as [x, w, hot], i (i)}
-		{#if x > 0}<path class="axis" d="M{36 + x - 14},{22 + i * 19}h10" />{/if}
+<svg
+	class="art"
+	viewBox="0 0 {ART_W} {ART_H}"
+	aria-hidden="true"
+	focusable="false"
+	{@attach art.attach}
+>
+	{#each LINES as [x, w, at], i (i)}
+		{@const shown = p >= at}
+		{#if x > 0}
+			<path class="t axis" d="M{36 + x - 14},{y(i) + 6}h10" style:opacity={shown ? 1 : 0} />
+		{/if}
 		<rect
-			class={hot ? 'soft turn' : 'soft'}
-			style="--to: var(--critical); --i: {i}"
+			class="t soft ox"
+			class:no={i === SCAN && p >= 4 && p < 5}
+			class:ok={i === SCAN && p >= 5}
 			x={36 + x}
-			y={16 + i * 19}
+			y={y(i)}
 			width={w}
 			height="12"
 			rx="3"
+			style:opacity={shown ? 1 : 0}
+			style:transform={!shown ? 'scaleX(0.1)' : i === SCAN && p >= 5 ? 'scaleX(0.4)' : 'none'}
+			style:transition-delay="{shown && p === at ? (i % 2) * 120 : 0}ms"
 		/>
 	{/each}
-	<rect class="fill c2 reveal" x="30" y="72" width="4" height="30" rx="2" />
+	<g class="c2">
+		{#each range(3) as r (r)}
+			<rect
+				class="t fill ox"
+				x="198"
+				y={78 + r * 9}
+				width={[28, 20, 24][r]}
+				height="6"
+				rx="2"
+				style:opacity={p >= 5 ? 1 : 0}
+				style:transform={p >= 5 ? 'none' : 'scaleX(0.1)'}
+				style:transition-delay="{p >= 5 ? r * 70 : 0}ms"
+			/>
+		{/each}
+	</g>
+	<path
+		class="t line c3 wire"
+		style="stroke-width: 1.5"
+		d="M124,{y(SCAN) + 6}H194"
+		pathLength="1"
+		style:stroke-dashoffset={p >= 5 ? 0 : 1}
+		style:transition-delay="{p >= 5 ? 350 : 0}ms"
+	/>
 </svg>

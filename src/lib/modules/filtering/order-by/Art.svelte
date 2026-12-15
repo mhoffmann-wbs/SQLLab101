@@ -1,26 +1,42 @@
-<!-- Tile illustration: bars that sort themselves from short to tall on hover (see art.css). -->
+<!--
+	Tile illustration, 6 phases: five bars in no particular order; then the shortest bar steps into the
+	first slot, the next shortest into the second and so on (each turns green once placed) until the
+	bars climb from short to tall.
+-->
 <script lang="ts">
-	import { ART_H, ART_W } from '#lib/ui/art.ts';
+	import { ART_H, ART_W, range, tr } from '#lib/ui/art.ts';
+	import { ArtPhases } from '#lib/ui/artPhases.svelte.ts';
 
-	// Bar heights in the unsorted order; --x0 is how far each bar starts from its sorted slot.
-	const bars = [
-		{ h: 52, slot: 2, from: 0 },
-		{ h: 24, slot: 0, from: 1 },
-		{ h: 70, slot: 4, from: 2 },
-		{ h: 38, slot: 1, from: 3 },
-		{ h: 60, slot: 3, from: 4 }
-	];
-	const step = 34;
+	const art = new ArtPhases(() => 6);
+	const p = $derived(art.phase);
+	const H = [52, 24, 70, 38, 60];
+	const STEP = 34;
+	const RANK = H.map((h) => H.filter((o) => o < h).length);
+	/** Slot of bar i after k bars have been placed: the placed ones in order, the rest keep their order. */
+	const slot = (i: number, k: number) =>
+		RANK[i] < k ? RANK[i] : k + range(i).filter((j) => RANK[j] >= k).length;
 </script>
 
-<svg class="art" viewBox="0 0 {ART_W} {ART_H}" aria-hidden="true" focusable="false">
+<svg
+	class="art"
+	viewBox="0 0 {ART_W} {ART_H}"
+	aria-hidden="true"
+	focusable="false"
+	{@attach art.attach}
+>
 	<line class="axis" x1="30" y1="100" x2="210" y2="100" />
-	{#each bars as b (b.from)}
-		<g
-			class="move c{(b.slot % 3) + 1}"
-			style="--x0: {(b.from - b.slot) * step}px; --y0: 0px; --x1: 0px; --y1: 0px; --i: {b.slot}"
-		>
-			<rect class="fill" x={36 + b.slot * step} y={100 - b.h} width="24" height={b.h} rx="3" />
-		</g>
+	{#each H as h, i (i)}
+		<rect
+			class="t fill"
+			class:c1={RANK[i] >= p}
+			class:c2={RANK[i] === p - 1 && p < 5}
+			class:c3={RANK[i] < p - 1 || p === 5}
+			x="36"
+			y={100 - h}
+			width="24"
+			height={h}
+			rx="3"
+			style:transform={tr(slot(i, p) * STEP)}
+		/>
 	{/each}
 </svg>
