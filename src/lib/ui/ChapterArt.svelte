@@ -109,6 +109,14 @@
 		<path class="line c2 draw" d="M64,30L90,62" pathLength="1" />
 		<path class="line c2 draw" style="--d: 0.5s" d="M100,69L126,87" pathLength="1" />
 		<TableArt x={126} cols={3} rows={5} cellW={30} pickRows={[3]} />
+	{:else if chapter === 'transactions'}
+		<!-- three changes in one bracket: on hover they apply together -->
+		<rect class="guide" x="16" y="22" width="76" height="76" rx="6" />
+		{#each [0, 1, 2] as i (i)}
+			<rect class="soft c3" x="26" y={34 + i * 20} width={56 - i * 10} height="12" rx="3" />
+		{/each}
+		<path class="line draw" d="M94,60H118" pathLength="1" />
+		<TableArt x={124} cols={3} rows={5} cellW={30} pickRows={[1, 2, 4]} />
 	{:else}
 		<TableArt />
 	{/if}

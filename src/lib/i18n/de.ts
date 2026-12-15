@@ -321,6 +321,8 @@ export default {
 		'Deine Änderung ergibt noch nicht die Daten, die „{goal}“ verlangt. Wenn ein Schritt schiefging, starte die Mission neu und versuch es noch einmal.',
 	'missions.feedbackStateOpen':
 		'Offenes Ziel: „{goal}“. Dafür musst du die Daten ändern, eine Abfrage allein reicht nicht.',
+	'missions.uncommitted':
+		'Deine Transaktion ist noch offen, deine Änderungen sind also noch nicht gespeichert. Ziele, die Daten ändern, zählen erst nach dem COMMIT.',
 	'missions.feedbackNone': 'Dieses Ergebnis passt zu keinem offenen Ziel.',
 	'sandbox.title': 'Sandbox',
 	'sandbox.intro':

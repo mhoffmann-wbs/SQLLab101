@@ -38,6 +38,7 @@
 		| { kind: 'reached'; goals: string[] }
 		| { kind: 'feedback'; feedback: Feedback | null }
 		| { kind: 'restarted' }
+		| { kind: 'uncommitted' }
 		| null
 	>(null);
 
@@ -91,7 +92,10 @@
 		if (changesData(outcome.results)) changed = true;
 		const exp = expected[ranOn] ?? {};
 		const hit = reachedGoals(mission.goals, outcome.results, exp, ranOn);
-		if (stateGoals.length)
+		// Changes in a transaction that is still open (or failed) aren't done yet: state goals wait
+		// for COMMIT.
+		const uncommitted = outcome.transaction === 'open' || outcome.transaction === 'failed';
+		if (stateGoals.length && !uncommitted)
 			hit.push(...reachedStates(mission.goals, await checkStates(ranOn), exp, ranOn));
 		const fresh = hit.filter((id) => !reached.includes(id));
 		progress.reach(mission.id, hit);
@@ -101,6 +105,10 @@
 		}
 		// Once every goal is reached, the success box says it all.
 		const open = mission.goals.filter((g) => !progress.goals(mission.id).includes(g.id));
+		if (uncommitted && open.some(isStateGoal)) {
+			message = { kind: 'uncommitted' };
+			return;
+		}
 		message = open.length
 			? { kind: 'feedback', feedback: feedback(open, outcome.results, exp, ranOn) }
 			: null;
@@ -185,6 +193,8 @@
 					<RichText inline text={feedbackText(message.feedback)} />
 					{#if changed && !stateGoals.length}{t(lang, 'missions.changed')}{/if}
 				</p>
+			{:else if message?.kind === 'uncommitted'}
+				<p class="msg hint">{t(lang, 'missions.uncommitted')}</p>
 			{:else if message?.kind === 'restarted'}
 				<p class="msg">{t(lang, 'missions.restartDone')}</p>
 			{/if}

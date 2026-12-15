@@ -258,7 +258,17 @@ Learned in Phases 1–2 (use in the content):
       transaction is open or failed. Dialect features `startTransaction`, `errorInTransaction`,
       `strayCommands`, `transactionalDdl`, `savepoints`, `isolationLevel`, `selectForUpdate`, checked in
       `engines.test.ts`.
-- [ ] Chapter 15: transactions + missions
+- [x] Chapter 15, 3 modules: transactions/{begin-commit-rollback, errors-and-savepoints, two-sessions}. The
+      browser engines have one connection each, so the lessons play two sessions on a session model
+      (`transactions/sessions.ts`: a session sees the committed statements plus its own; COMMIT appends,
+      ROLLBACK drops; waits and SQLite's "database is locked" are written into each dialect's scenario) on the
+      teaching engine; `transactions.test.ts` replays every session's view on PGlite and SQLite. Lessons: an
+      order in a transaction (you vs everyone else, end with COMMIT or ROLLBACK), the transaction state
+      (none / open / failed) through an error per dialect, three two-session scenarios (uncommitted changes,
+      the lost update, `stock = stock - 1`). Every panel is a `TxPanel` with the expected outcome of each
+      statement per engine (`continueOnError`). Missions `transactions-new-order` and
+      `transactions-cancel-order`; the mission page counts state goals only once no transaction is open and
+      says so. Chapter tile art.
 
 ## Additional examples (backlog)
 
@@ -286,3 +296,6 @@ _(Ideas for second/third examples inside existing modules go here.)_
 - `indexes/how-indexes-work`: write cost measured with a race (INSERT 10k rows with 0, 1 and 3 indexes); a UNIQUE index refusing a duplicate.
 - `indexes/explain`: EXPLAIN ANALYZE as its own panel (estimated vs actual rows); a plan with a Sort / USE TEMP B-TREE step and how an index removes it.
 - `indexes/choosing-indexes`: `LIKE 'mia%'` uses an index in PostgreSQL but not in SQLite (case-insensitive LIKE); covering indexes (PostgreSQL INCLUDE, Index Only Scan); a partial index (`WHERE status = 'pending'`).
+- `transactions/begin-commit-rollback`: a transfer between two rows (gift card balance) as a second example; what a crash before COMMIT leaves (nothing), shown as a lesson step.
+- `transactions/errors-and-savepoints`: a savepoint per item in a long order (retry one item); RELEASE SAVEPOINT as its own panel; MySQL's implicit commit by DDL as a lesson step.
+- `transactions/two-sessions`: a REPEATABLE READ scenario (MySQL's default: B keeps seeing the old value after A commits); a deadlock (A locks book 7 then 12, B the other way round); SELECT … FOR UPDATE as a fourth scenario.

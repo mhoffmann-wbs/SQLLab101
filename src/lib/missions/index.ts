@@ -13,6 +13,7 @@ import select from './select.ts';
 import setOperations from './set-operations.ts';
 import subqueries from './subqueries.ts';
 import tables from './tables.ts';
+import transactions from './transactions.ts';
 import windowFunctions from './window-functions.ts';
 import type { Mission } from './types.ts';
 
@@ -32,7 +33,8 @@ const all = [
 	...changingData,
 	...creatingTables,
 	...modelling,
-	...indexes
+	...indexes,
+	...transactions
 ];
 
 export const missions: Mission[] = chapters.flatMap((c) => all.filter((m) => m.chapter === c.id));

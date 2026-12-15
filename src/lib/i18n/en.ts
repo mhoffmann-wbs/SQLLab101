@@ -312,6 +312,8 @@ export default {
 		'Your change doesn’t give the data that “{goal}” asks for yet. If a step went wrong, restart the mission and try again.',
 	'missions.feedbackStateOpen':
 		'Open goal: “{goal}”. It asks you to change the data, so a query alone won’t reach it.',
+	'missions.uncommitted':
+		'Your transaction is still open, so your changes aren’t saved yet. Goals that change data count once you COMMIT.',
 	'missions.feedbackNone': 'This result doesn’t match an open goal.',
 	'sandbox.title': 'Sandbox',
 	'sandbox.intro':
