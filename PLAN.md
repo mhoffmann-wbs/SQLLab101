@@ -202,7 +202,7 @@ Learned in Phases 1–2 (use in the content):
 - Later: a StepPlayer view of the frame (which rows the current row's window covers); highlight every
   window function's span, not only the first; a step-through of a correlated subquery for one chosen row.
 
-### Phase 6 – Chapters 11–15 (DML, DDL, modelling, indexes/EXPLAIN, transactions) + their missions
+### Phase 6 – Chapters 11–15 (DML, DDL, modelling, indexes/EXPLAIN, transactions) + their missions ✅ (2026-12-15)
 
 - [x] Groundwork for changing data: `scratch` database and `runSql(…, { fresh })` (reset + run as one job);
       `<SqlPanel fresh>` (every run starts from the original data, so DML examples never change the lessons
