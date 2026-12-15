@@ -140,6 +140,17 @@ code {
 	font-size: 0.9em;
 }
 
+/* Inline code gets a tinted chip so it stands out from prose. Zero specificity beyond `code`,
+   so a component's own code style (e.g. a statement list) still wins. */
+:where(:not(pre)) > code {
+	padding: 0.08em 0.35em;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--accent) 11%, var(--surface-2));
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
+}
+
 pre {
 	/* A long code line scrolls inside its block instead of widening the page. */
 	max-width: 100%;

@@ -22,15 +22,20 @@
 	const lang = $derived(data.lang);
 	let menuOpen = $state(false);
 
-	afterNavigate(() => (menuOpen = false));
+	// Chapters start collapsed, the one you are in starts open; a toggle overrides either default.
+	let expanded = $state<Record<string, boolean>>({});
+	const isOpen = (id: string) => expanded[id] ?? id === page.params.chapter;
+
+	afterNavigate(({ from, to }) => {
+		menuOpen = false;
+		// Entering a chapter opens it again, even if you collapsed it on an earlier visit.
+		const chapter = to?.params?.chapter;
+		if (chapter && chapter !== from?.params?.chapter) delete expanded[chapter];
+	});
 	onMount(() => dialect.load());
 
 	const isCurrent = (href: string) => page.url.pathname === href;
 	const inMissions = $derived(page.route.id?.startsWith('/[lang=lang]/missions') ?? false);
-
-	// Chapters start collapsed; the one you are in always stays open.
-	let expanded = $state<Record<string, boolean>>({});
-	const isOpen = (id: string) => id === page.params.chapter || !!expanded[id];
 </script>
 
 <svelte:head>
@@ -111,7 +116,6 @@
 									class="toggle"
 									aria-expanded={open}
 									aria-controls="mods-{c.id}"
-									disabled={c.id === page.params.chapter}
 									onclick={() => (expanded[c.id] = !open)}
 								>
 									<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
@@ -263,10 +267,7 @@
 		color: var(--muted);
 		cursor: pointer;
 	}
-	.toggle:disabled {
-		cursor: default;
-	}
-	.toggle:not(:disabled):hover {
+	.toggle:hover {
 		background: var(--surface-2);
 		color: var(--ink);
 	}

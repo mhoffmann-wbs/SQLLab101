@@ -105,6 +105,11 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
 	}
+	label code {
+		padding: 0;
+		background: none;
+		box-shadow: none;
+	}
 	input {
 		margin: 0;
 		accent-color: var(--accent);

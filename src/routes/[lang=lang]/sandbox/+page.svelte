@@ -205,6 +205,9 @@
 	}
 	.entry code {
 		font: 0.82rem var(--mono);
+		padding: 0;
+		background: none;
+		box-shadow: none;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		display: -webkit-box;
