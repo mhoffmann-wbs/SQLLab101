@@ -364,3 +364,92 @@ describe('creating tables', () => {
 		await fresh();
 	});
 });
+
+describe('indexes', () => {
+	const fresh = async () => {
+		for (const d of ['postgres', 'sqlite'] as const) await engines[d].reset(datasetScript(d));
+	};
+	/** Runs `before`, then the plan of `query` as one string: PostgreSQL's lines, SQLite's details. */
+	const plan = async (d: 'postgres' | 'sqlite', before: string, query: string) => {
+		const explain = d === 'postgres' ? 'EXPLAIN' : 'EXPLAIN QUERY PLAN';
+		const out = await engines[d].exec(`${before}; ${explain} ${query}`);
+		if (!out.ok) throw new Error(out.error);
+		return out.results
+			.at(-1)!
+			.rows.map((row) => String(row.at(-1)))
+			.join('\n');
+	};
+
+	it('explain: PostgreSQL and SQLite show their plans, SQLite with EXPLAIN QUERY PLAN', async () => {
+		const q = 'SELECT * FROM books WHERE id = 7';
+		expect(await plan('postgres', 'SELECT 1', q)).toMatch(/^Index Scan using books_pkey on books/);
+		expect(await plan('sqlite', 'SELECT 1', q)).toBe(
+			'SEARCH books USING INTEGER PRIMARY KEY (rowid=?)'
+		);
+		const bytecode = only(await engines.sqlite.exec('EXPLAIN SELECT * FROM books'));
+		expect(bytecode.columns.map((c) => c.name)).toContain('opcode');
+	});
+
+	it('smallTablePlan: PostgreSQL reads the 16 books in full, SQLite uses the new index', async () => {
+		const q = 'SELECT title, price FROM books WHERE price > 20';
+		const create = 'CREATE INDEX books_price_idx ON books (price)';
+		expect(await plan('postgres', create, q)).toMatch(/^Seq Scan on books/);
+		expect(await plan('sqlite', create, q)).toBe(
+			'SEARCH books USING INDEX books_price_idx (price>?)'
+		);
+		await fresh();
+	});
+
+	it('a reset forgets session settings such as enable_seqscan', async () => {
+		await engines.postgres.exec('SET enable_seqscan = off');
+		await engines.postgres.reset(datasetScript('postgres'));
+		expect(only(await engines.postgres.exec('SHOW enable_seqscan')).rows).toEqual([['on']]);
+	});
+
+	it('listIndexes: primary key and UNIQUE indexes per catalog', async () => {
+		const pg = only(
+			await engines.postgres.exec(
+				"SELECT indexname FROM pg_indexes WHERE tablename = 'customers' ORDER BY indexname"
+			)
+		);
+		expect(pg.rows).toEqual([['customers_email_key'], ['customers_pkey']]);
+		const lite = only(
+			await engines.sqlite.exec(
+				"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'customers'"
+			)
+		);
+		expect(lite.rows).toEqual([['sqlite_autoindex_customers_1', null]]);
+	});
+
+	it('foreignKeyIndex: neither engine indexes orders.customer_id by itself', async () => {
+		const q = 'SELECT id FROM orders WHERE customer_id = 1';
+		expect(await plan('postgres', 'SET enable_seqscan = off', q)).toMatch(
+			/^Seq Scan on orders .*\n\s+Disabled: true/
+		);
+		expect(await plan('sqlite', 'SELECT 1', q)).toBe('SCAN orders');
+		await fresh();
+	});
+
+	it('expressionIndex: an index on LOWER(email) serves WHERE LOWER(email) = …', async () => {
+		const q = "SELECT id FROM customers WHERE LOWER(email) = 'mia.w@example.com'";
+		const create = 'CREATE INDEX customers_email_lower_idx ON customers (LOWER(email))';
+		expect(await plan('postgres', 'SET enable_seqscan = off', q)).toMatch(/Disabled: true/);
+		expect(await plan('sqlite', 'SELECT 1', q)).toMatch(/^SCAN customers/);
+		expect(await plan('postgres', create, q)).toMatch(
+			/^Index Scan using customers_email_lower_idx/
+		);
+		expect(await plan('sqlite', create, q)).toMatch(
+			/^SEARCH customers USING .*customers_email_lower_idx/
+		);
+		await fresh();
+	});
+
+	it('dropIndex: DROP INDEX takes only the name; MySQL’s ON table is a syntax error', async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			await engines[d].exec('CREATE INDEX books_price_idx ON books (price)');
+			expect((await engines[d].exec('DROP INDEX books_price_idx ON books')).ok).toBe(false);
+			expect((await engines[d].exec('DROP INDEX books_price_idx')).ok).toBe(true);
+		}
+		await fresh();
+	});
+});

@@ -470,6 +470,78 @@ export const features = {
 			en: 'SQLite’s ALTER TABLE is limited: it can add, rename and drop columns, but not change a type or add a constraint. It also can’t add a UNIQUE or PRIMARY KEY column, or drop one.',
 			de: 'SQLites ALTER TABLE ist eingeschränkt: Es kann Spalten hinzufügen, umbenennen und entfernen, aber keinen Typ ändern und keinen Constraint hinzufügen. Es kann auch keine UNIQUE- oder PRIMARY-KEY-Spalte hinzufügen oder entfernen.'
 		}
+	},
+	explain: {
+		title: { en: 'Showing the query plan', de: 'Den Abfrageplan anzeigen' },
+		syntax: {
+			postgres: 'EXPLAIN SELECT …',
+			sqlite: 'EXPLAIN QUERY PLAN SELECT …',
+			mysql: 'EXPLAIN SELECT …'
+		},
+		note: {
+			en: 'All three show the plan without running the query, each in its own format: PostgreSQL as a tree of steps with cost estimates, SQLite as short lines (SCAN or SEARCH), MySQL as a table with one row per table (type ALL means a full scan). In SQLite, plain EXPLAIN shows the low-level bytecode instead.',
+			de: 'Alle drei zeigen den Plan, ohne die Abfrage auszuführen, jeweils in eigenem Format: PostgreSQL als Baum von Schritten mit geschätzten Kosten, SQLite als kurze Zeilen (SCAN oder SEARCH), MySQL als Tabelle mit einer Zeile pro Tabelle (type ALL bedeutet Full Scan). In SQLite zeigt ein einfaches EXPLAIN stattdessen den Bytecode.'
+		}
+	},
+	smallTablePlan: {
+		title: { en: 'An index on a small table', de: 'Ein Index auf einer kleinen Tabelle' },
+		syntax: {
+			postgres: 'Seq Scan on books  (index ignored: 16 rows are cheaper to read)',
+			sqlite: 'SEARCH books USING INDEX books_price_idx (price>?)',
+			mysql: 'depends on the estimated rows; often type ALL for tiny tables'
+		},
+		note: {
+			en: 'PostgreSQL estimates what each plan costs and reads a tiny table in full, even when an index exists. SQLite uses a fitting index whenever it can. Neither changes the result, only the way to get it.',
+			de: 'PostgreSQL schätzt die Kosten jedes Plans und liest eine winzige Tabelle ganz, auch wenn es einen Index gibt. SQLite nimmt einen passenden Index, wann immer es geht. Das Ergebnis ändert sich dadurch nie, nur der Weg dorthin.'
+		}
+	},
+	listIndexes: {
+		title: { en: 'Listing a table’s indexes', de: 'Die Indizes einer Tabelle auflisten' },
+		syntax: {
+			postgres: "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'customers'",
+			sqlite: "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'customers'",
+			mysql: 'SHOW INDEX FROM customers'
+		},
+		note: {
+			en: 'Every database lists its indexes in its own catalog. PostgreSQL and MySQL show an index for the primary key; in SQLite an INTEGER PRIMARY KEY is the row id the table is stored by, so it needs no separate index. Indexes the database made for UNIQUE are called sqlite_autoindex_… in SQLite and have no CREATE statement.',
+			de: 'Jede Datenbank listet ihre Indizes in ihrem eigenen Katalog. PostgreSQL und MySQL zeigen einen Index für den Primärschlüssel; in SQLite ist ein INTEGER PRIMARY KEY die Zeilen-ID, nach der die Tabelle gespeichert ist, er braucht also keinen eigenen Index. Indizes, die die Datenbank für UNIQUE angelegt hat, heißen in SQLite sqlite_autoindex_… und haben keine CREATE-Anweisung.'
+		}
+	},
+	foreignKeyIndex: {
+		title: { en: 'Indexes on foreign keys', de: 'Indizes auf Fremdschlüsseln' },
+		syntax: {
+			postgres: 'none: CREATE INDEX orders_customer_idx ON orders (customer_id)',
+			sqlite: 'none: CREATE INDEX orders_customer_idx ON orders (customer_id)',
+			mysql: 'created automatically with the FOREIGN KEY (InnoDB)'
+		},
+		note: {
+			en: 'A primary key and UNIQUE always get an index. A foreign key does not in PostgreSQL and SQLite: create one yourself if you join or filter on that column. MySQL creates one for every foreign key.',
+			de: 'Ein Primärschlüssel und UNIQUE bekommen immer einen Index. Ein Fremdschlüssel in PostgreSQL und SQLite nicht: Leg selbst einen an, wenn du über diese Spalte verknüpfst oder filterst. MySQL legt für jeden Fremdschlüssel einen an.'
+		}
+	},
+	expressionIndex: {
+		title: { en: 'An index on an expression', de: 'Ein Index auf einem Ausdruck' },
+		syntax: {
+			postgres: 'CREATE INDEX customers_email_lower_idx ON customers (LOWER(email))',
+			sqlite: 'CREATE INDEX customers_email_lower_idx ON customers (LOWER(email))',
+			mysql: 'CREATE INDEX customers_email_lower_idx ON customers ((LOWER(email)))'
+		},
+		note: {
+			en: 'An index stores the values of a column, so WHERE LOWER(email) = … can’t use an index on email. An index on the expression itself can. MySQL (8.0.13 and later) needs an extra pair of parentheses around the expression.',
+			de: 'Ein Index speichert die Werte einer Spalte, daher kann WHERE LOWER(email) = … keinen Index auf email nutzen. Ein Index auf dem Ausdruck selbst kann es. MySQL (ab 8.0.13) braucht ein zusätzliches Klammerpaar um den Ausdruck.'
+		}
+	},
+	dropIndex: {
+		title: { en: 'Removing an index', de: 'Einen Index entfernen' },
+		syntax: {
+			postgres: 'DROP INDEX books_price_idx',
+			sqlite: 'DROP INDEX books_price_idx',
+			mysql: 'DROP INDEX books_price_idx ON books'
+		},
+		note: {
+			en: 'In PostgreSQL and SQLite an index name is unique in the whole schema, so DROP INDEX needs only the name. In MySQL index names belong to a table, so you name the table too.',
+			de: 'In PostgreSQL und SQLite ist ein Indexname im ganzen Schema eindeutig, DROP INDEX braucht also nur den Namen. In MySQL gehören Indexnamen zu einer Tabelle, daher nennst du die Tabelle mit.'
+		}
 	}
 } satisfies Record<string, DialectFeature>;
 

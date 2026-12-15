@@ -160,6 +160,11 @@ button {
 	hyphens: auto;
 }
 
+:lang(de) :is(code, pre, kbd) {
+	/* Identifiers such as ordered_on must not be split. */
+	hyphens: manual;
+}
+
 .visually-hidden {
 	position: absolute;
 	width: 1px;

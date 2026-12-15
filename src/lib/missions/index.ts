@@ -5,6 +5,7 @@ import changingData from './changing-data.ts';
 import creatingTables from './creating-tables.ts';
 import filtering from './filtering.ts';
 import functions from './functions.ts';
+import indexes from './indexes.ts';
 import joins from './joins.ts';
 import modelling from './modelling.ts';
 import nullMissions from './null.ts';
@@ -30,7 +31,8 @@ const all = [
 	...windowFunctions,
 	...changingData,
 	...creatingTables,
-	...modelling
+	...modelling,
+	...indexes
 ];
 
 export const missions: Mission[] = chapters.flatMap((c) => all.filter((m) => m.chapter === c.id));

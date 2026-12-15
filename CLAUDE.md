@@ -52,7 +52,7 @@ CI (`.github/workflows/deploy.yml`) runs check, lint, test and build. On `main` 
 
 Built so far: the StatLab shell, `sql/` (engines, dataset, dialects, teaching engine incl. subqueries, set
 operations, window functions, INSERT/UPDATE/DELETE and CREATE/ALTER/DROP TABLE), `editor/SqlPanel`, the step visuals, missions (with state
-goals for DML) and the sandbox. **Planned** (see PLAN.md): chapters 13–15 (modelling, indexes, transactions).
+goals for DML) and the sandbox. **Planned** (see PLAN.md): chapter 15 (transactions).
 
 - **`src/lib/sql/`**: UI-free TypeScript (except `dialect.svelte.ts`). Types in `types.ts`.
   - `engines/`: a common `Engine` interface (`exec` → one `StatementResult` per statement, SQL errors returned as

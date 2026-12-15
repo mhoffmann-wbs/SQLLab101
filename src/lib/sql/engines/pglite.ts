@@ -56,8 +56,10 @@ export async function createPgliteEngine(): Promise<Engine> {
 		exec,
 		async reset(script) {
 			// Much faster than starting a new PGlite instance (~1 s).
+			// RESET ALL: session settings (e.g. SET enable_seqscan = off in chapter 14) must not
+			// outlive the run that set them.
 			await pg.exec('ROLLBACK').catch(() => {});
-			await pg.exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+			await pg.exec('RESET ALL; DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
 			await pg.exec(script);
 		},
 		async close() {

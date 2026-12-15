@@ -99,6 +99,16 @@
 				pathLength="1"
 			/>
 		{/each}
+	{:else if chapter === 'indexes'}
+		<!-- a small tree beside the table: the path from its root down a leaf points at one row -->
+		<rect class="ink" x="34" y="14" width="40" height="16" rx="4" />
+		{#each [0, 1, 2] as i (i)}
+			<path class="axis" d="M{44 + i * 10},30L{22 + i * 34},62" />
+			<rect class="ink" x={8 + i * 34} y="62" width="28" height="14" rx="3" />
+		{/each}
+		<path class="line c2 draw" d="M64,30L90,62" pathLength="1" />
+		<path class="line c2 draw" style="--d: 0.5s" d="M100,69L126,87" pathLength="1" />
+		<TableArt x={126} cols={3} rows={5} cellW={30} pickRows={[3]} />
 	{:else}
 		<TableArt />
 	{/if}

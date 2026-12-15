@@ -239,7 +239,17 @@ Learned in Phases 1–2 (use in the content):
       goals with catalog checks. Chapter tile art. Fix: TableView's scroll wrapper is positioned, so the
       visually hidden texts in its cells no longer widen narrow pages (joins/where step-throughs at W=500);
       ColumnPicker's grid column can shrink (select-columns at W=500). All 186 pages measured at W=500.
-- [ ] Chapter 14: indexes & EXPLAIN + missions
+- [x] Chapter 14, 3 modules: indexes/{how-indexes-work, explain, choosing-indexes} (no teaching-engine changes:
+      the plans come from the real engines). Lessons: a B-tree on books.price (`=` / `>=` lookups, NULL placed
+      per dialect, a slider up to 1e9 rows), a clickable annotated join plan per dialect, the entries of a
+      composite index for three queries; a race (200k `visits` on `scratch`, the lookup timed before and after
+      CREATE INDEX). Every panel lives in a module's `panels.ts` with expected plans per engine, checked in
+      `indexes.test.ts` (`SET enable_seqscan = off` where PostgreSQL would ignore an index on a small table).
+      Dialect features `explain`, `smallTablePlan`, `listIndexes`, `foreignKeyIndex`, `expressionIndex`,
+      `dropIndex`. Missions `indexes-order-history` (foreign-key indexes) and `indexes-back-office` (composite
+      and expression index), state goals that check an index's leading columns through `pg_indexes` /
+      `sqlite_master` + `pragma_index_info`. Chapter tile art. Fix: PGlite `reset()` runs `RESET ALL`, so a
+      SET no longer outlives a reset; German hyphenation never splits code.
 - [ ] Chapter 15: transactions + missions
 
 ## Additional examples (backlog)
@@ -265,3 +275,6 @@ _(Ideas for second/third examples inside existing modules go here.)_
 - `modelling/relationships`: a one-to-many diagram with the `categories` → `books` key; a many-to-many with a payload on the junction table (book_tags with `added_on`); a self-referencing many-to-many (friends); a one-to-one step-through with `book_details`.
 - `modelling/redundancy`: the delete anomaly as its own step-through (DELETE FROM sales_flat WHERE order_id = 2); the fix as a step-through of `INSERT … SELECT DISTINCT`; spotting redundancy in `order_items.unit_price` vs `books.price` (a deliberate copy, and why).
 - `modelling/normal-forms`: BCNF with a composite-key example; a repeating column group (`author1, author2`) turned into rows; denormalising on purpose for reporting (a summary table kept in step); the `cities` split done in place with ALTER TABLE.
+- `indexes/how-indexes-work`: write cost measured with a race (INSERT 10k rows with 0, 1 and 3 indexes); a UNIQUE index refusing a duplicate.
+- `indexes/explain`: EXPLAIN ANALYZE as its own panel (estimated vs actual rows); a plan with a Sort / USE TEMP B-TREE step and how an index removes it.
+- `indexes/choosing-indexes`: `LIKE 'mia%'` uses an index in PostgreSQL but not in SQLite (case-insensitive LIKE); covering indexes (PostgreSQL INCLUDE, Index Only Scan); a partial index (`WHERE status = 'pending'`).
