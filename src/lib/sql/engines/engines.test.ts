@@ -453,3 +453,146 @@ describe('indexes', () => {
 		await fresh();
 	});
 });
+
+describe('transactions', () => {
+	const fresh = async () => {
+		for (const d of ['postgres', 'sqlite'] as const) await engines[d].reset(datasetScript(d));
+	};
+	const stock = async (d: Runnable) =>
+		only(await engines[d].exec('SELECT stock FROM books WHERE id = 7')).rows[0][0];
+	/** Runs with continueOnError; returns each statement's command, or `!` + its error. */
+	const steps = async (d: Runnable, sql: string) => {
+		const out = await engines[d].exec(sql, { continueOnError: true });
+		if (!out.ok) throw new Error(out.error);
+		return { out, steps: out.results.map((r) => (r.error ? `!${r.error}` : r.command)) };
+	};
+
+	it.each(['postgres', 'sqlite'] as const)(
+		'%s: without BEGIN every statement commits on its own, even if a later one fails',
+		async (d) => {
+			await fresh();
+			const out = await engines[d].exec('UPDATE books SET stock = 99 WHERE id = 7; SELECT nope');
+			expect(out.ok).toBe(false);
+			expect(out.transaction).toBe('none');
+			expect(await stock(d)).toBe(99);
+		}
+	);
+
+	it.each(['postgres', 'sqlite'] as const)(
+		'%s: BEGIN … ROLLBACK undoes, an open transaction is reported and sees its own changes',
+		async (d) => {
+			await fresh();
+			const open = await engines[d].exec('BEGIN; UPDATE books SET stock = 99 WHERE id = 7');
+			expect(open.transaction).toBe('open');
+			expect(await stock(d)).toBe(99);
+			const done = await engines[d].exec('ROLLBACK');
+			expect(done.transaction).toBe('none');
+			expect(await stock(d)).toBe(2);
+			await engines[d].exec('BEGIN; UPDATE books SET stock = 99 WHERE id = 7; COMMIT');
+			expect(await stock(d)).toBe(99);
+		}
+	);
+
+	it('errorInTransaction: PostgreSQL aborts the whole transaction, SQLite only the statement', async () => {
+		await fresh();
+		const sql =
+			'BEGIN; UPDATE books SET stock = 99 WHERE id = 7; INSERT INTO books SELECT * FROM books WHERE id = 7; SELECT stock FROM books WHERE id = 7; COMMIT';
+		const pg = await steps('postgres', sql);
+		expect(pg.steps).toEqual([
+			'BEGIN',
+			'UPDATE',
+			expect.stringMatching(/^!duplicate key value violates unique constraint "books_pkey"/),
+			expect.stringMatching(/^!current transaction is aborted/),
+			'ROLLBACK'
+		]);
+		expect(await stock('postgres')).toBe(2);
+		const lite = await steps('sqlite', sql);
+		expect(lite.steps).toEqual([
+			'BEGIN',
+			'UPDATE',
+			'!UNIQUE constraint failed: books.id',
+			'SELECT',
+			'COMMIT'
+		]);
+		expect(lite.out.ok && lite.out.results[3].rows).toEqual([[99]]);
+		expect(await stock('sqlite')).toBe(99);
+	});
+
+	it('a failed transaction is reported as failed in PostgreSQL, as still open in SQLite', async () => {
+		await fresh();
+		const sql = 'BEGIN; INSERT INTO books SELECT * FROM books WHERE id = 7';
+		expect((await engines.postgres.exec(sql)).transaction).toBe('failed');
+		expect((await engines.sqlite.exec(sql)).transaction).toBe('open');
+		for (const d of ['postgres', 'sqlite'] as const)
+			expect((await engines[d].exec('ROLLBACK')).transaction).toBe('none');
+	});
+
+	it.each(['postgres', 'sqlite'] as const)(
+		'%s: ROLLBACK TO SAVEPOINT undoes only what came after the savepoint, also after an error',
+		async (d) => {
+			await fresh();
+			const { steps: s } = await steps(
+				d,
+				'BEGIN; UPDATE books SET stock = 99 WHERE id = 7; SAVEPOINT before_copy; INSERT INTO books SELECT * FROM books WHERE id = 7; ROLLBACK TO SAVEPOINT before_copy; COMMIT'
+			);
+			expect(s[3]).toMatch(/^!/);
+			expect(s.slice(4)).toEqual(['ROLLBACK', 'COMMIT']);
+			expect(await stock(d)).toBe(99);
+		}
+	);
+
+	it('startTransaction: START TRANSACTION in PostgreSQL (and MySQL), not in SQLite; END works in both', async () => {
+		await fresh();
+		expect((await engines.postgres.exec('START TRANSACTION; END')).ok).toBe(true);
+		const lite = await engines.sqlite.exec('START TRANSACTION');
+		expect(lite.ok || lite.error).toMatch(/syntax error/);
+		expect((await engines.sqlite.exec('BEGIN TRANSACTION; END')).ok).toBe(true);
+	});
+
+	it('strayCommands: PostgreSQL only warns about COMMIT without BEGIN or a second BEGIN, SQLite refuses', async () => {
+		await fresh();
+		expect((await engines.postgres.exec('COMMIT; BEGIN; BEGIN; ROLLBACK')).ok).toBe(true);
+		const commit = await engines.sqlite.exec('COMMIT');
+		expect(commit.ok || commit.error).toBe('cannot commit - no transaction is active');
+		const begin = await engines.sqlite.exec('BEGIN; BEGIN');
+		expect(begin.ok || begin.error).toBe('cannot start a transaction within a transaction');
+		await engines.sqlite.exec('ROLLBACK');
+	});
+
+	it.each(['postgres', 'sqlite'] as const)(
+		'transactionalDdl: %s rolls back a CREATE TABLE',
+		async (d) => {
+			await fresh();
+			await engines[d].exec('BEGIN; CREATE TABLE gifts (id INTEGER PRIMARY KEY); ROLLBACK');
+			expect((await engines[d].exec('SELECT * FROM gifts')).ok).toBe(false);
+		}
+	);
+});
+
+describe('transactions: isolation and locks', () => {
+	it('isolationLevel: PostgreSQL defaults to READ COMMITTED; BEGIN IMMEDIATE works in SQLite', async () => {
+		await engines.postgres.reset(datasetScript('postgres'));
+		expect(only(await engines.postgres.exec('SHOW transaction_isolation')).rows).toEqual([
+			['read committed']
+		]);
+		expect((await engines.postgres.exec('BEGIN ISOLATION LEVEL REPEATABLE READ; COMMIT')).ok).toBe(
+			true
+		);
+		expect((await engines.sqlite.exec('BEGIN IMMEDIATE; COMMIT')).ok).toBe(true);
+	});
+
+	it('savepoints: PostgreSQL needs a transaction, in SQLite a savepoint starts one', async () => {
+		const pg = await engines.postgres.exec('SAVEPOINT s');
+		expect(pg.ok || pg.error).toMatch(/can only be used in transaction blocks/);
+		const lite = await engines.sqlite.exec('SAVEPOINT s');
+		expect(lite.transaction).toBe('open');
+		await engines.sqlite.exec('RELEASE SAVEPOINT s');
+	});
+
+	it('selectForUpdate: PostgreSQL has FOR UPDATE, SQLite doesn’t', async () => {
+		const q = 'SELECT stock FROM books WHERE id = 7 FOR UPDATE';
+		expect((await engines.postgres.exec(`BEGIN; ${q}; COMMIT`)).ok).toBe(true);
+		const lite = await engines.sqlite.exec(q);
+		expect(lite.ok || lite.error).toMatch(/syntax error/);
+	});
+});

@@ -39,6 +39,12 @@ export default {
 	'sql.done': '{command}: erledigt',
 	'sql.noRows': 'Die Abfrage hat keine Zeilen geliefert.',
 	'sql.error': '{engine} hat einen Fehler gemeldet',
+	'sql.errorOf': '{engine} hat in Anweisung {n} einen Fehler gemeldet',
+	'sql.txOpen':
+		'Eine Transaktion ist noch offen. Ihre Änderungen sieht bis zum COMMIT nur diese Sitzung; ROLLBACK macht sie rückgängig.',
+	'sql.txFailed':
+		'Die Transaktion ist gescheitert. {engine} lehnt jede Anweisung ab, bis sie endet: mit ROLLBACK (auch ein COMMIT rollt zurück).',
+	'sql.txFresh': ' Der nächste Lauf beginnt ohnehin wieder mit den ursprünglichen Daten.',
 	'sql.truncated': 'Die ersten {shown} von {n} Zeilen werden angezeigt.',
 	'sql.ranOn': 'Lief auf {engine} in {ms} ms',
 	'sql.result': 'Ergebnis',

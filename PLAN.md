@@ -250,6 +250,14 @@ Learned in Phases 1–2 (use in the content):
       and expression index), state goals that check an index's leading columns through `pg_indexes` /
       `sqlite_master` + `pragma_index_info`. Chapter tile art. Fix: PGlite `reset()` runs `RESET ALL`, so a
       SET no longer outlives a reset; German hyphenation never splits code.
+- [x] Groundwork for transactions: both engines run a script one statement at a time (`engines/split.ts`), so
+      each statement commits on its own as in psql (PGlite had run a script as one implicit transaction), and
+      PostgreSQL no longer rolls back after an error, so a failed transaction stays failed. Every outcome
+      reports `transaction` (`none` / `open` / `failed`); `exec(sql, { continueOnError })` and
+      `<SqlPanel continueOnError>` show each failing statement in place. SqlPanel shows a banner while a
+      transaction is open or failed. Dialect features `startTransaction`, `errorInTransaction`,
+      `strayCommands`, `transactionalDdl`, `savepoints`, `isolationLevel`, `selectForUpdate`, checked in
+      `engines.test.ts`.
 - [ ] Chapter 15: transactions + missions
 
 ## Additional examples (backlog)

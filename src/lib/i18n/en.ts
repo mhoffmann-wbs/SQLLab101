@@ -36,6 +36,12 @@ export default {
 	'sql.done': '{command}: done',
 	'sql.noRows': 'The query returned no rows.',
 	'sql.error': '{engine} reported an error',
+	'sql.errorOf': '{engine} reported an error in statement {n}',
+	'sql.txOpen':
+		'A transaction is still open. Its changes are visible only to this session until COMMIT; ROLLBACK undoes them.',
+	'sql.txFailed':
+		'The transaction failed. {engine} refuses every statement until it ends: ROLLBACK (a COMMIT rolls back too).',
+	'sql.txFresh': ' The next run starts from the original data anyway.',
 	'sql.truncated': 'Showing the first {shown} of {n} rows.',
 	'sql.ranOn': 'Ran on {engine} in {ms} ms',
 	'sql.result': 'Result',

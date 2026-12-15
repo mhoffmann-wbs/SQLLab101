@@ -38,14 +38,17 @@ export function isStarted(dialect: Runnable, db: DbName = 'lessons'): boolean {
 	return started.has(`${dialect}/${db}`);
 }
 
-/** Runs `sql` on one database; with `fresh`, on the original data (reset first, in the same job). */
+/**
+ * Runs `sql` on one database; with `fresh`, on the original data (reset first, in the same job);
+ * with `continueOnError`, past failing statements (see ExecOptions).
+ */
 export async function runSql(
 	dialect: Runnable,
 	sql: string,
 	db: DbName = 'lessons',
-	{ fresh = false }: { fresh?: boolean } = {}
+	{ fresh = false, continueOnError = false }: { fresh?: boolean; continueOnError?: boolean } = {}
 ): Promise<ExecOutcome> {
-	const r = await send({ type: 'exec', dialect, db, sql, fresh });
+	const r = await send({ type: 'exec', dialect, db, sql, fresh, continueOnError });
 	started.add(`${dialect}/${db}`);
 	if (r.type === 'exec') return r.outcome;
 	return { ok: false, error: r.type === 'error' ? r.error : 'Unexpected response', ms: 0 };

@@ -542,6 +542,96 @@ export const features = {
 			en: 'In PostgreSQL and SQLite an index name is unique in the whole schema, so DROP INDEX needs only the name. In MySQL index names belong to a table, so you name the table too.',
 			de: 'In PostgreSQL und SQLite ist ein Indexname im ganzen Schema eindeutig, DROP INDEX braucht also nur den Namen. In MySQL gehören Indexnamen zu einer Tabelle, daher nennst du die Tabelle mit.'
 		}
+	},
+	startTransaction: {
+		title: { en: 'Starting a transaction', de: 'Eine Transaktion beginnen' },
+		syntax: {
+			postgres: 'BEGIN; … COMMIT;',
+			sqlite: 'BEGIN; … COMMIT;',
+			mysql: 'START TRANSACTION; … COMMIT;'
+		},
+		note: {
+			en: 'All three run every statement in its own transaction until you start one (autocommit). PostgreSQL and MySQL accept both BEGIN and START TRANSACTION; SQLite only knows BEGIN. MySQL prefers START TRANSACTION because BEGIN also starts a block in its stored procedures. END works like COMMIT in PostgreSQL and SQLite.',
+			de: 'Alle drei führen jede Anweisung in einer eigenen Transaktion aus, bis du eine beginnst (Autocommit). PostgreSQL und MySQL verstehen BEGIN und START TRANSACTION, SQLite nur BEGIN. MySQL bevorzugt START TRANSACTION, weil BEGIN in seinen Stored Procedures auch einen Block einleitet. END wirkt in PostgreSQL und SQLite wie COMMIT.'
+		}
+	},
+	errorInTransaction: {
+		title: { en: 'An error inside a transaction', de: 'Ein Fehler in einer Transaktion' },
+		syntax: {
+			postgres: '-- after an error: only ROLLBACK',
+			sqlite: '-- after an error: COMMIT or ROLLBACK',
+			mysql: '-- after an error: COMMIT or ROLLBACK'
+		},
+		note: {
+			en: 'When a statement fails inside a transaction, PostgreSQL marks the whole transaction as failed: it refuses every further statement, and COMMIT turns into ROLLBACK. SQLite and MySQL undo only the failed statement and keep the transaction open, so you decide whether to commit the rest.',
+			de: 'Schlägt eine Anweisung in einer Transaktion fehl, markiert PostgreSQL die ganze Transaktion als gescheitert: Es lehnt jede weitere Anweisung ab, und COMMIT wird zu ROLLBACK. SQLite und MySQL machen nur die fehlgeschlagene Anweisung rückgängig und lassen die Transaktion offen, du entscheidest also, ob der Rest gespeichert wird.'
+		}
+	},
+	strayCommands: {
+		title: {
+			en: 'COMMIT without a transaction, BEGIN inside one',
+			de: 'COMMIT ohne Transaktion, BEGIN mittendrin'
+		},
+		syntax: {
+			postgres: 'COMMIT;  -- WARNING: there is no transaction in progress',
+			sqlite: 'COMMIT;  -- error: no transaction is active',
+			mysql: 'COMMIT;  -- nothing happens'
+		},
+		note: {
+			en: 'PostgreSQL only warns about a COMMIT or ROLLBACK without a transaction and about a second BEGIN inside one. SQLite refuses both with an error. MySQL ignores a stray COMMIT, but a second START TRANSACTION first commits the open transaction, silently.',
+			de: 'PostgreSQL warnt bei COMMIT oder ROLLBACK ohne Transaktion und bei einem zweiten BEGIN in einer offenen nur. SQLite lehnt beides mit einem Fehler ab. MySQL ignoriert ein überzähliges COMMIT, aber ein zweites START TRANSACTION speichert zuerst die offene Transaktion, ohne Meldung.'
+		}
+	},
+	transactionalDdl: {
+		title: { en: 'CREATE TABLE inside a transaction', de: 'CREATE TABLE in einer Transaktion' },
+		syntax: {
+			postgres: 'BEGIN; CREATE TABLE gifts (…); ROLLBACK;  -- gone',
+			sqlite: 'BEGIN; CREATE TABLE gifts (…); ROLLBACK;  -- gone',
+			mysql: 'START TRANSACTION; CREATE TABLE gifts (…); ROLLBACK;  -- stays'
+		},
+		note: {
+			en: 'In PostgreSQL and SQLite, CREATE, ALTER and DROP are part of the transaction, and ROLLBACK undoes them. In MySQL each of them commits the open transaction first and can’t be rolled back.',
+			de: 'In PostgreSQL und SQLite gehören CREATE, ALTER und DROP zur Transaktion, und ROLLBACK macht sie rückgängig. In MySQL speichert jede dieser Anweisungen zuerst die offene Transaktion und lässt sich nicht zurückrollen.'
+		}
+	},
+	savepoints: {
+		title: { en: 'Savepoints', de: 'Sicherungspunkte' },
+		syntax: {
+			postgres: 'SAVEPOINT s; … ROLLBACK TO SAVEPOINT s;',
+			sqlite: 'SAVEPOINT s; … ROLLBACK TO SAVEPOINT s;',
+			mysql: 'SAVEPOINT s; … ROLLBACK TO SAVEPOINT s;'
+		},
+		note: {
+			en: 'The same in all three. ROLLBACK TO SAVEPOINT undoes what came after the savepoint and keeps the transaction open; in PostgreSQL it also clears a failed state. In PostgreSQL a savepoint needs a transaction; in SQLite a SAVEPOINT outside one starts a transaction.',
+			de: 'In allen dreien gleich. ROLLBACK TO SAVEPOINT macht rückgängig, was nach dem Sicherungspunkt kam, und lässt die Transaktion offen; in PostgreSQL hebt es auch einen gescheiterten Zustand auf. In PostgreSQL braucht ein Sicherungspunkt eine Transaktion; in SQLite beginnt ein SAVEPOINT außerhalb einer Transaktion eine.'
+		}
+	},
+	isolationLevel: {
+		title: { en: 'What another session sees', de: 'Was eine andere Sitzung sieht' },
+		syntax: {
+			postgres: 'BEGIN ISOLATION LEVEL REPEATABLE READ;',
+			sqlite: 'BEGIN IMMEDIATE;',
+			mysql: 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION;'
+		},
+		note: {
+			en: 'No dialect shows you changes that aren’t committed. PostgreSQL defaults to READ COMMITTED: each statement sees what was committed before it began. MySQL (InnoDB) defaults to REPEATABLE READ: the whole transaction keeps seeing the data as it was at its first read. SQLite lets only one session write at a time and isolates completely (SERIALIZABLE); BEGIN IMMEDIATE takes the write lock right away.',
+			de: 'Kein Dialekt zeigt dir Änderungen, die nicht gespeichert sind. PostgreSQL nutzt standardmäßig READ COMMITTED: Jede Anweisung sieht, was gespeichert war, bevor sie begann. MySQL (InnoDB) nutzt REPEATABLE READ: Die ganze Transaktion sieht die Daten weiter so wie beim ersten Lesen. SQLite lässt immer nur eine Sitzung schreiben und isoliert vollständig (SERIALIZABLE); BEGIN IMMEDIATE holt die Schreibsperre sofort.'
+		}
+	},
+	selectForUpdate: {
+		title: {
+			en: 'Locking rows you are about to change',
+			de: 'Zeilen sperren, die du ändern willst'
+		},
+		syntax: {
+			postgres: 'SELECT stock FROM books WHERE id = 7 FOR UPDATE;',
+			sqlite: 'BEGIN IMMEDIATE; SELECT stock FROM books WHERE id = 7;',
+			mysql: 'SELECT stock FROM books WHERE id = 7 FOR UPDATE;'
+		},
+		note: {
+			en: 'PostgreSQL and MySQL lock single rows: FOR UPDATE makes every other session that wants to change those rows wait until you commit. SQLite has no FOR UPDATE because it locks the whole database for writing; BEGIN IMMEDIATE takes that lock before you read.',
+			de: 'PostgreSQL und MySQL sperren einzelne Zeilen: FOR UPDATE lässt jede andere Sitzung, die diese Zeilen ändern will, warten, bis du speicherst. SQLite kennt kein FOR UPDATE, weil es zum Schreiben die ganze Datenbank sperrt; BEGIN IMMEDIATE holt diese Sperre, bevor du liest.'
+		}
 	}
 } satisfies Record<string, DialectFeature>;
 

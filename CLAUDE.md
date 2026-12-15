@@ -56,7 +56,10 @@ goals for DML) and the sandbox. **Planned** (see PLAN.md): chapter 15 (transacti
 
 - **`src/lib/sql/`**: UI-free TypeScript (except `dialect.svelte.ts`). Types in `types.ts`.
   - `engines/`: a common `Engine` interface (`exec` → one `StatementResult` per statement, SQL errors returned as
-    `ok: false`, never thrown) over PGlite (`pglite.ts`) and sql.js (`sqlite.ts`). In the browser they live in one
+    `ok: false`, never thrown; with `{ continueOnError }` a run goes on and failures become results with `error`).
+    Both engines run a script one statement at a time (`split.ts`), so without BEGIN each statement commits on
+    its own, as in psql; every outcome reports `transaction` (`none` / `open` / `failed`, the last only in
+    PostgreSQL, which then refuses everything but ROLLBACK; nothing rolls back for you) over PGlite (`pglite.ts`) and sql.js (`sqlite.ts`). In the browser they live in one
     Web Worker (`engine.worker.ts`, created on the first `runSql`/`resetDatabase` call in `client.ts`). There is one
     engine per dialect **and named database** (`DbName`: `lessons` for module panels, `mission`, `sandbox`,
     `scratch` for runs with `{ fresh: true }`: reset + run as one queued job), so changes never leak between them; each is created lazily (≈ 20 MB and 0.5 s per extra PGlite), loads the dataset

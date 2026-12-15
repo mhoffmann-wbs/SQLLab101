@@ -34,6 +34,11 @@
 		 * change data can be run again and never affect other panels. Hides "Reset database".
 		 */
 		fresh?: boolean;
+		/**
+		 * Run the remaining statements after one fails, as psql and the sqlite3 shell do (each
+		 * failure is shown in place). By default a run stops at the first error.
+		 */
+		continueOnError?: boolean;
 		/** Runs before each query, e.g. to compute a mission's expected results on a fresh database. */
 		prepare?: (target: Runnable) => Promise<void>;
 		onran?: (event: RunEvent) => void;
@@ -48,6 +53,7 @@
 		snippet,
 		db: dbProp = 'lessons',
 		fresh = false,
+		continueOnError = false,
 		prepare,
 		onran,
 		onreset,
@@ -129,7 +135,7 @@
 						edited ? 'sql.mysqlEdited' : resolved.differs ? 'sql.mysqlEquivalent' : 'sql.mysqlSame'
 					);
 		await prepare?.(target);
-		outcome = await runSql(target, sql, db, { fresh });
+		outcome = await runSql(target, sql, db, { fresh, continueOnError });
 		status = 'idle';
 		onran?.({ sql, dialect: d, ranOn: target, outcome });
 	}
@@ -195,7 +201,14 @@
 			{#if note}<p class="note">{note}</p>{/if}
 			{#if outcome.ok}
 				{#each outcome.results as r, i (i)}
-					{#if r.columns.length}
+					{#if r.error !== undefined}
+						<div class="error" role="alert">
+							<strong>
+								{t(lang, 'sql.errorOf', { engine: dialectNames[ranOn], n: i + 1 })}
+							</strong>
+							<pre>{r.error}</pre>
+						</div>
+					{:else if r.columns.length}
 						<ResultGrid
 							result={r}
 							caption={outcome.results.length > 1
@@ -219,6 +232,14 @@
 					<strong>{t(lang, 'sql.error', { engine: dialectNames[ranOn] })}</strong>
 					<pre>{outcome.error}</pre>
 				</div>
+			{/if}
+			{#if outcome.transaction === 'open' || outcome.transaction === 'failed'}
+				<p class="tx">
+					{t(lang, outcome.transaction === 'open' ? 'sql.txOpen' : 'sql.txFailed', {
+						engine: dialectNames[ranOn]
+					})}
+					{#if fresh}{t(lang, 'sql.txFresh')}{/if}
+				</p>
 			{/if}
 			<p class="timing">
 				{t(lang, 'sql.ranOn', {
@@ -351,6 +372,12 @@
 	}
 	.done {
 		font: 0.9rem var(--mono);
+	}
+	.tx {
+		font-size: 0.9rem;
+		padding: 0.4rem 0.7rem;
+		border-left: 3px solid var(--series-3);
+		background: color-mix(in srgb, var(--series-3) 10%, transparent);
 	}
 	.error {
 		border-left: 3px solid var(--critical);

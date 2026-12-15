@@ -9,7 +9,15 @@ import { createPgliteEngine } from './pglite.ts';
 import { createSqliteEngine } from './sqlite.ts';
 
 export type WorkerRequest =
-	| { id: number; type: 'exec'; dialect: Runnable; db: DbName; sql: string; fresh?: boolean }
+	| {
+			id: number;
+			type: 'exec';
+			dialect: Runnable;
+			db: DbName;
+			sql: string;
+			fresh?: boolean;
+			continueOnError?: boolean;
+	  }
 	| { id: number; type: 'reset'; dialect: Runnable; db: DbName };
 
 export type WorkerResponse =
@@ -49,7 +57,11 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 			const e = await engine(req.dialect, req.db);
 			if (req.type === 'exec') {
 				if (req.fresh) await e.reset(datasetScript(req.dialect));
-				post({ id: req.id, type: 'exec', outcome: await e.exec(req.sql) });
+				post({
+					id: req.id,
+					type: 'exec',
+					outcome: await e.exec(req.sql, { continueOnError: req.continueOnError })
+				});
 			} else {
 				await e.reset(datasetScript(req.dialect));
 				post({ id: req.id, type: 'reset' });

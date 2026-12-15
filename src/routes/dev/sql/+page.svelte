@@ -7,6 +7,9 @@
 
 	onMount(() => dialect.load());
 
+	const txError =
+		'BEGIN;\nUPDATE books SET stock = 99 WHERE id = 7;\nINSERT INTO books SELECT * FROM books WHERE id = 7;\nSELECT stock FROM books WHERE id = 7;\nCOMMIT;\nSELECT stock FROM books WHERE id = 7;';
+	const txOpen = 'BEGIN;\nUPDATE books SET stock = 99 WHERE id = 7;';
 	const multi =
 		'UPDATE books SET stock = stock + 1 WHERE stock = 0;\nSELECT title, stock FROM books WHERE stock < 3;';
 </script>
@@ -40,4 +43,8 @@
 	<h2>Several statements, DML and an error</h2>
 	<SqlPanel snippet={multi} />
 	<SqlPanel snippet="SELECT nope FROM books;" />
+
+	<h2>Transactions: an error inside one (continueOnError, fresh), an open one</h2>
+	<SqlPanel fresh continueOnError snippet={txError} />
+	<SqlPanel snippet={txOpen} />
 </main>

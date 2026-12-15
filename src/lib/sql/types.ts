@@ -42,15 +42,37 @@ export interface StatementResult {
 	rows: Cell[][];
 	/** Rows changed by INSERT/UPDATE/DELETE; null for other statements. */
 	rowsAffected: number | null;
+	/** Set when the statement failed in a run with `continueOnError`; it then has no columns or rows. */
+	error?: string;
 }
 
-export type ExecOutcome =
-	{ ok: true; results: StatementResult[]; ms: number } | { ok: false; error: string; ms: number };
+/**
+ * The connection's transaction after a run: `open` after BEGIN until COMMIT or ROLLBACK;
+ * `failed` when a statement failed inside it (PostgreSQL only: it then refuses everything but
+ * ROLLBACK; SQLite and MySQL undo only the failed statement and keep the transaction open).
+ */
+export type TxState = 'none' | 'open' | 'failed';
+
+export interface ExecOptions {
+	/**
+	 * Run the remaining statements after one fails, as psql and the sqlite3 shell do; each failure
+	 * becomes a result with `error`. By default a run stops at the first error (`ok: false`).
+	 */
+	continueOnError?: boolean;
+}
+
+export type ExecOutcome = (
+	{ ok: true; results: StatementResult[] } | { ok: false; error: string }
+) & { ms: number; transaction?: TxState };
 
 export interface Engine {
 	readonly dialect: Runnable;
-	/** Runs one or more statements. Never throws for SQL errors; they come back as `ok: false`. */
-	exec(sql: string): Promise<ExecOutcome>;
+	/**
+	 * Runs one or more statements, one at a time: without an open transaction, each one commits on
+	 * its own. Never throws for SQL errors; they come back as `ok: false` (or, with
+	 * `continueOnError`, as results with `error`).
+	 */
+	exec(sql: string, options?: ExecOptions): Promise<ExecOutcome>;
 	/** Drops everything and runs `script` (e.g. the dataset) on an empty database. */
 	reset(script: string): Promise<void>;
 	close(): Promise<void>;
