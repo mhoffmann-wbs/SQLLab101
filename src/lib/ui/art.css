@@ -14,6 +14,14 @@
  *           .move             transition from translate(--x0, --y0) to translate(--x1, --y1), staggered by --i
  *           .reveal           hidden at rest, shown on hover after --d (+ --i stagger)
  *           .turn             switches --c to --to on hover (e.g. style="--to: var(--critical)")
+ *
+ * Phases (multi-step stories, see artPhases.svelte.ts): the art sets classes and style:transform /
+ * style:opacity from the current phase; these classes make the changes animate.
+ *           .t                transitions transform, opacity, fill, stroke, stroke-dashoffset
+ *           .ox .oc .otop     transform origin left / centre / top (for scaleX, scale, scaleY)
+ *           .cell             table cell in --c;  .hot (orange) .ok (green) .no (red) mark a cell or shape
+ *           .null             dashed empty cell;  .ghost  dashed outline in --c;  .lit  highlighted .ink box
+ *           .wire             a path that draws itself: pathLength="1", style:stroke-dashoffset 1 → 0
  * The CSS transform of .grow/.pop/.move replaces an SVG transform="" attribute on the same element, and
  * two of them on one element override each other: nest <g> elements instead.
  */
@@ -120,6 +128,50 @@ svg.art {
 	opacity: 0;
 }
 
+.art .t {
+	transform-box: fill-box;
+}
+.art .ox {
+	transform-origin: 0 50%;
+}
+.art .oc {
+	transform-origin: 50% 50%;
+}
+.art .otop {
+	transform-origin: 50% 0;
+}
+.art .cell {
+	fill: color-mix(in srgb, var(--c) 18%, transparent);
+}
+.art .hot {
+	fill: color-mix(in srgb, var(--series-2) 60%, transparent);
+}
+.art .ok {
+	fill: color-mix(in srgb, var(--series-3) 60%, transparent);
+}
+.art .no {
+	fill: color-mix(in srgb, var(--critical) 55%, transparent);
+}
+.art .null {
+	fill: none;
+	stroke: var(--ink-2);
+	stroke-width: 1.2;
+	stroke-dasharray: 3 2;
+}
+.art .ghost {
+	fill: none;
+	stroke: var(--c);
+	stroke-width: 1;
+	stroke-dasharray: 3 2;
+}
+.art .ink.lit {
+	stroke: var(--series-2);
+	fill: color-mix(in srgb, var(--series-2) 25%, var(--surface));
+}
+.art .wire {
+	stroke-dasharray: 1;
+}
+
 .tile:is(:hover, :focus-visible) .art .move {
 	transform: translate(var(--x1, 0px), var(--y1, 0px));
 }
@@ -131,6 +183,15 @@ svg.art {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+	/* svg.art: outranks the .fill/.soft/.line/.dot transition below on elements that have both. */
+	svg.art .t {
+		transition:
+			transform 0.55s cubic-bezier(0.34, 1.25, 0.64, 1),
+			opacity 0.4s ease,
+			fill 0.35s ease,
+			stroke 0.35s ease,
+			stroke-dashoffset 0.6s ease-in-out;
+	}
 	.art .fill,
 	.art .soft,
 	.art .line,
