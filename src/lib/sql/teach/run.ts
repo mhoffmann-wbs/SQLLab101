@@ -177,6 +177,8 @@ export interface Step {
 	affected?: number;
 	/** 'update': rows the WHERE found whose values stay the same (MySQL doesn't count them). */
 	unchanged?: number;
+	/** 'update' with FROM / JOIN: rows of the table that several joined rows matched (one of them is used). */
+	ambiguous?: number;
 	/** 'conflict' and the 'insert' of an upsert: the clause, and what it did with the new rows. */
 	upsert?: {
 		style: OnConflict['style'];

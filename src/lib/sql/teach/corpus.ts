@@ -207,6 +207,10 @@ export const corpus: (SqlSnippet | { sql: SqlSnippet; setup: SqlSnippet })[] = [
 	'UPDATE books SET price = (SELECT AVG(price) FROM books) WHERE price IS NULL',
 	"UPDATE orders SET status = 'cancelled' WHERE id IN (SELECT order_id FROM order_items WHERE quantity > 2)",
 	'UPDATE books AS b SET stock = stock - 1 WHERE EXISTS (SELECT 1 FROM order_items oi WHERE oi.book_id = b.id AND oi.quantity > 1)',
+	// UPDATE … FROM (PostgreSQL, SQLite; MySQL writes UPDATE … JOIN)
+	"UPDATE books SET stock = 0 FROM authors a WHERE a.id = books.author_id AND a.country = 'UK'",
+	"UPDATE order_items SET unit_price = b.price * 2 FROM books b JOIN categories c ON c.id = b.category_id WHERE b.id = order_items.book_id AND c.name = 'Fantasy'",
+	"UPDATE customers AS cu SET city = 'Online' FROM orders o WHERE o.customer_id = cu.id AND o.status = 'cancelled'",
 	'DELETE FROM order_items WHERE quantity = 1',
 	"DELETE FROM orders WHERE status = 'cancelled' AND id NOT IN (SELECT order_id FROM order_items)",
 	'DELETE FROM order_items',
@@ -268,6 +272,11 @@ export const corpus: (SqlSnippet | { sql: SqlSnippet; setup: SqlSnippet })[] = [
 	{
 		setup: 'CREATE TABLE codes (code VARCHAR(5), flag BOOLEAN DEFAULT FALSE)',
 		sql: "INSERT INTO codes (code) VALUES ('ab'), ('abcde')"
+	},
+	{
+		setup:
+			'CREATE TABLE deliveries (book_id INTEGER, quantity INTEGER); INSERT INTO deliveries VALUES (3, 10), (7, 5), (12, 8)',
+		sql: 'UPDATE books SET stock = stock + d.quantity FROM deliveries d WHERE d.book_id = books.id'
 	},
 	// DEFAULT in VALUES (not in SQLite) and DEFAULT VALUES (not in MySQL)
 	{

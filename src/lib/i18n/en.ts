@@ -144,6 +144,18 @@ export default {
 		'SET writes the new values into the {k} rows WHERE picked. Each new value is computed from the row’s old values; the old value is shown struck through.',
 	'step.explainSetOne':
 		'SET writes the new values into the 1 row WHERE picked. The new value is computed from the row’s old values; the old value is shown struck through.',
+	'step.explainFromUpdateJoin':
+		'UPDATE works on the table {table}. It starts with all {n} rows; then the other table is joined to them, so that each row can read values from a matching row there.',
+	'step.explainWhereUpdateJoin':
+		'The condition is checked for every combined row. The {t} rows with TRUE decide which rows of {table} change and which values they read; the other {f} are dropped.',
+	'step.explainSetJoin':
+		'SET writes the new values into the {k} rows of {table} that found a matching row. The new values can use the columns of both tables; the old value is shown struck through.',
+	'step.explainSetJoinOne':
+		'SET writes the new values into the 1 row of {table} that found a matching row. The new values can use the columns of both tables; the old value is shown struck through.',
+	'step.explainSetAmbiguous':
+		'Careful: {a} rows of {table} matched several rows. Each row is changed only once, with one of its matches, and the databases don’t define which one. Make the join match at most one row.',
+	'step.explainSetAmbiguousOne':
+		'Careful: 1 row of {table} matched several rows. It is changed only once, with one of its matches, and the databases don’t define which one. Make the join match at most one row.',
 	'step.explainSetUnchanged':
 		'{u} of these rows get the value they already had. PostgreSQL and SQLite count them as changed anyway; MySQL reports only rows whose values really change.',
 	'step.explainSetAll':

@@ -304,6 +304,17 @@ describe('changing data', () => {
 		await fresh();
 	});
 
+	it('updateFrom: UPDATE … FROM in both engines', async () => {
+		for (const d of ['postgres', 'sqlite'] as const) {
+			const r = await lastRows(
+				d,
+				'CREATE TABLE deliveries (book_id INTEGER, quantity INTEGER); INSERT INTO deliveries VALUES (3, 10); UPDATE books SET stock = stock + d.quantity FROM deliveries d WHERE d.book_id = books.id; SELECT stock FROM books WHERE id = 3'
+			);
+			expect(r.rows).toEqual([[10]]);
+			await fresh();
+		}
+	});
+
 	it('updateCount: both engines count rows that keep their value', async () => {
 		for (const d of ['postgres', 'sqlite'] as const) {
 			const r = await lastRows(d, 'UPDATE books SET stock = stock WHERE id < 4');

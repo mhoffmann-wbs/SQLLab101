@@ -147,6 +147,18 @@ export default {
 		'SET schreibt die neuen Werte in die {k} Zeilen, die WHERE ausgewählt hat. Jeder neue Wert wird aus den alten Werten der Zeile berechnet; der alte Wert steht durchgestrichen davor.',
 	'step.explainSetOne':
 		'SET schreibt die neuen Werte in die 1 Zeile, die WHERE ausgewählt hat. Der neue Wert wird aus den alten Werten der Zeile berechnet; der alte Wert steht durchgestrichen davor.',
+	'step.explainFromUpdateJoin':
+		'UPDATE arbeitet auf der Tabelle {table}. Es beginnt mit allen {n} Zeilen; dann wird die andere Tabelle dazu verbunden, damit jede Zeile Werte aus einer passenden Zeile dort lesen kann.',
+	'step.explainWhereUpdateJoin':
+		'Die Bedingung wird für jede verbundene Zeile geprüft. Die {t} Zeilen mit TRUE bestimmen, welche Zeilen von {table} sich ändern und welche Werte sie lesen; die anderen {f} fallen weg.',
+	'step.explainSetJoin':
+		'SET schreibt die neuen Werte in die {k} Zeilen von {table}, die eine passende Zeile gefunden haben. Die neuen Werte können Spalten beider Tabellen nutzen; der alte Wert steht durchgestrichen daneben.',
+	'step.explainSetJoinOne':
+		'SET schreibt die neuen Werte in die 1 Zeile von {table}, die eine passende Zeile gefunden hat. Die neuen Werte können Spalten beider Tabellen nutzen; der alte Wert steht durchgestrichen daneben.',
+	'step.explainSetAmbiguous':
+		'Vorsicht: {a} Zeilen von {table} passten zu mehreren Zeilen. Jede wird nur einmal geändert, mit einem ihrer Treffer, und welchem, legen die Datenbanken nicht fest. Sorge dafür, dass der Join höchstens eine Zeile findet.',
+	'step.explainSetAmbiguousOne':
+		'Vorsicht: 1 Zeile von {table} passte zu mehreren Zeilen. Sie wird nur einmal geändert, mit einem ihrer Treffer, und welchem, legen die Datenbanken nicht fest. Sorge dafür, dass der Join höchstens eine Zeile findet.',
 	'step.explainSetUnchanged':
 		'{u} dieser Zeilen bekommen den Wert, den sie schon hatten. PostgreSQL und SQLite zählen sie trotzdem als geändert; MySQL meldet nur Zeilen, deren Werte sich wirklich ändern.',
 	'step.explainSetAll':

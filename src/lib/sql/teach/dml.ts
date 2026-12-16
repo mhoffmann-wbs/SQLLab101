@@ -15,6 +15,7 @@ import {
 	type DmlStmt,
 	type Expr,
 	type InsertStmt,
+	type Join,
 	type OnConflict,
 	type SelectStmt,
 	type Span,
@@ -369,18 +370,29 @@ function targetTable(ref: TableRef | string, env: Env): TableDef {
 	return env.tables.find((t) => t.name === name) ?? fail(tableMissing(name, env.dialect));
 }
 
-/** SELECT *, extra… FROM table WHERE …: finds the rows an UPDATE or DELETE changes. */
+/**
+ * SELECT target.*, extra… FROM table [JOIN …] WHERE …: finds the rows an UPDATE or DELETE changes.
+ * `joins`: the other tables of UPDATE … FROM / UPDATE … JOIN.
+ */
 function finder(
 	ref: TableRef,
 	where: Expr | undefined,
 	spans: { from: Span; where?: Span },
-	extra: SelectStmt['items']
+	extra: SelectStmt['items'],
+	joins: Join[] = []
 ): SelectStmt {
 	return {
 		distinct: false,
-		items: [{ kind: 'star', span: spans.from }, ...extra],
+		items: [
+			{
+				kind: 'star',
+				table: joins.length ? (ref.alias ?? ref.table) : undefined,
+				span: spans.from
+			},
+			...extra
+		],
 		from: ref,
-		joins: [],
+		joins,
 		where,
 		groupBy: [],
 		groupSpans: [],
@@ -418,7 +430,26 @@ function noAggregates(exprs: Expr[], env: Env, what: 'UPDATE' | 'RETURNING') {
 function finderSteps(steps: Step[], kind: DmlStmt['kind']): Step[] {
 	return steps
 		.filter((s) => s.depth > 0 || s.kind !== 'select')
-		.map((s) => (s.depth === 0 ? { ...s, dml: kind } : s));
+		.map((s) =>
+			s.depth === 0
+				? { ...s, dml: kind, view: withoutRowPos(s.view), out: withoutRowPos(s.out) }
+				: s
+		);
+}
+
+/**
+ * UPDATE … FROM / JOIN: a hidden last column of the target table holding each row's position, so a
+ * joined row leads back to the row it changes. The steps never show it.
+ */
+const ROWPOS = '\u0000row';
+
+function withoutRowPos(t: StepTable): StepTable {
+	const i = t.columns.findIndex((c) => c.name === ROWPOS);
+	if (i < 0) return t;
+	return {
+		columns: t.columns.filter((_, k) => k !== i),
+		rows: t.rows.map((r) => ({ ...r, cells: r.cells.filter((_, k) => k !== i) }))
+	};
 }
 
 /** Names of the temporary one-table relations RETURNING and DO UPDATE SET are evaluated over. */
@@ -517,6 +548,29 @@ function withReturning(
 function update(stmt: UpdateStmt, env: Env): DmlResult {
 	const { dialect } = env;
 	const table = targetTable(stmt.table, env);
+	const joined = stmt.joins.length > 0;
+	if (joined) {
+		// UPDATE … FROM in PostgreSQL / SQLite, UPDATE … JOIN (or a comma) in MySQL
+		const rest = env.sql.slice(stmt.joins[0].span.start);
+		if (stmt.joinStyle === 'from' && dialect === 'mysql')
+			syntaxError(rest.trim().replace(/;$/, ''), dialect);
+		if (stmt.joinStyle === 'join' && dialect !== 'mysql')
+			syntaxError(rest.trim().match(/^(,|\w+)/)?.[0] ?? rest, dialect);
+		if (stmt.returning)
+			fail("The visualiser can't show RETURNING with UPDATE … FROM yet", 'unsupported');
+	}
+	const self = stmt.table.alias ?? table.name;
+	for (const s of stmt.sets) {
+		if (s.table === undefined) continue;
+		// PostgreSQL reads SET t.col as a field of a column t; SQLite allows no qualifier at all.
+		if (dialect === 'postgres') fail(columnMissing(table.name, s.table, dialect));
+		if (dialect === 'sqlite') syntaxError('.', dialect);
+		if (s.table !== self) {
+			if (joined && stmt.joins.some((j) => (j.alias ?? j.table) === s.table))
+				fail("The visualiser can't show an UPDATE that changes several tables", 'unsupported');
+			fail(`Unknown column '${s.table}.${s.column}' in 'field list'`);
+		}
+	}
 	const seen = new Set<string>();
 	const targets = stmt.sets.map((s) => {
 		const ci = table.columns.findIndex((c) => c.name === s.column);
@@ -541,29 +595,57 @@ function update(stmt: UpdateStmt, env: Env): DmlResult {
 		stmt.table,
 		stmt.where,
 		{ from: stmt.spans.update, where: stmt.spans.where },
-		stmt.sets.map((s, i) => ({ kind: 'expr', expr: s.expr, alias: `set_${i}`, span: s.span }))
+		stmt.sets.map((s, i) => ({ kind: 'expr', expr: s.expr, alias: `set_${i}`, span: s.span })),
+		stmt.joins
 	);
-	const found = runSelect(sel, env, { depth: 0, ctes: new Map() });
+	// With joins a target row can appear several times (or under a new id): the hidden ROWPOS column
+	// says which row it is.
+	const findEnv: Env = joined
+		? {
+				...env,
+				cache: new Map(),
+				tables: env.tables.map((t) =>
+					t === table
+						? {
+								...t,
+								columns: [...t.columns, { name: ROWPOS, type: 'int' }],
+								rows: t.rows.map((r, i) => [...r, i])
+							}
+						: t
+				)
+			}
+		: env;
+	const found = runSelect(sel, findEnv, { depth: 0, ctes: new Map() });
 	const width = table.columns.length;
+	const first = joined ? width + 1 : width;
 	const rows = table.rows.map((r) => [...r]);
 	const changed = new Map<number, Cell[]>();
+	const order: number[] = [];
+	const ambiguous = new Set<number>();
 	let unchanged = 0;
 	for (const r of found.result.table.rows) {
-		const before = table.rows[r.id];
+		const pos = joined ? Number(r.cells[width]) : r.id;
+		// Several matching rows: the engines take one of them (unspecified which); here the first.
+		if (changed.has(pos)) {
+			ambiguous.add(pos);
+			continue;
+		}
+		const before = table.rows[pos];
 		const after = [...before];
 		stmt.sets.forEach((_, i) => {
 			const ci = targets[i];
 			after[ci] = assign(
-				r.cells[width + i],
-				found.result.info[width + i],
+				r.cells[first + i],
+				found.result.info[first + i],
 				table.columns[ci],
 				table.name,
 				dialect,
 				changed.size + 1
 			);
 		});
-		rows[r.id] = after;
-		changed.set(r.id, before);
+		rows[pos] = after;
+		changed.set(pos, before);
+		order.push(pos);
 		if (groupKey(after, 'postgres') === groupKey(before, 'postgres')) unchanged++;
 	}
 	checkConstraints(table, rows, new Set(changed.keys()), env.tables, dialect, 'update');
@@ -591,7 +673,8 @@ function update(stmt: UpdateStmt, env: Env): DmlResult {
 				depth: 0,
 				dml: 'update',
 				affected: changed.size,
-				unchanged
+				unchanged,
+				ambiguous: ambiguous.size || undefined
 			}
 		],
 		result,
@@ -602,7 +685,7 @@ function update(stmt: UpdateStmt, env: Env): DmlResult {
 		res,
 		stmt,
 		table,
-		found.result.table.rows.map((r) => rows[r.id]),
+		order.map((pos) => rows[pos]),
 		env
 	);
 }

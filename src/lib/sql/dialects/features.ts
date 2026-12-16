@@ -384,6 +384,23 @@ export const features = {
 			de: 'PostgreSQL und SQLite können die Zeilen zurückgeben, die ein INSERT, UPDATE oder DELETE berührt hat. MySQL kennt kein RETURNING.'
 		}
 	},
+	updateFrom: {
+		title: {
+			en: 'Update with values from another table',
+			de: 'Mit Werten aus einer anderen Tabelle aktualisieren'
+		},
+		syntax: {
+			postgres:
+				'UPDATE books SET stock = stock + d.quantity FROM deliveries d WHERE d.book_id = books.id',
+			sqlite:
+				'UPDATE books SET stock = stock + d.quantity FROM deliveries d WHERE d.book_id = books.id',
+			mysql: 'UPDATE books JOIN deliveries d ON d.book_id = books.id SET stock = stock + d.quantity'
+		},
+		note: {
+			en: 'PostgreSQL and SQLite name the other table in a FROM after SET. MySQL joins it right after UPDATE, before SET. A subquery in SET works in all three.',
+			de: 'PostgreSQL und SQLite nennen die andere Tabelle in einem FROM nach SET. MySQL verbindet sie direkt nach UPDATE, vor SET. Eine Unterabfrage in SET funktioniert in allen dreien.'
+		}
+	},
 	updateCount: {
 		title: { en: 'Rows reported by UPDATE', de: 'Von UPDATE gemeldete Zeilen' },
 		syntax: {

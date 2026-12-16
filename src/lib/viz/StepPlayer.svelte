@@ -213,6 +213,13 @@
 		}
 		switch (step.kind) {
 			case 'from':
+				if (step.dml && step.stmt?.joins.length)
+					return [
+						t(lang, 'step.explainFromUpdateJoin', {
+							n: step.view.rows.length,
+							table: dmlTable(r)
+						})
+					];
 				if (step.dml)
 					return [
 						t(lang, step.dml === 'update' ? 'step.explainFromUpdate' : 'step.explainFromDelete', {
@@ -233,7 +240,12 @@
 				const nt = v.filter((x) => x === true).length;
 				const nf = v.filter((x) => x === false).length;
 				if (step.dml === 'update' || step.dml === 'delete') {
-					const lines = [t(lang, dmlKey('step.explainWhereDml', step.dml), { t: nt, f: nf + u })];
+					const joined = step.stmt?.joins.length;
+					const lines = [
+						joined
+							? t(lang, 'step.explainWhereUpdateJoin', { t: nt, f: nf + u, table: dmlTable(r) })
+							: t(lang, dmlKey('step.explainWhereDml', step.dml), { t: nt, f: nf + u })
+					];
 					if (u) lines.push(t(lang, dmlKey('step.explainWhereDmlNull', step.dml), { u }));
 					if (step.correlated) lines.push(t(lang, 'step.explainCorrelated'));
 					return lines;
@@ -431,11 +443,28 @@
 			}
 			case 'update': {
 				const k = step.affected ?? 0;
+				const joined = r.steps.some((x) => x.kind === 'join' && x.depth === 0);
 				const lines = [
-					hasWhere(r)
-						? t(lang, k === 1 ? 'step.explainSetOne' : 'step.explainSet', { k })
-						: t(lang, 'step.explainSetAll', { k })
+					joined
+						? t(lang, k === 1 ? 'step.explainSetJoinOne' : 'step.explainSetJoin', {
+								k,
+								table: dmlTable(r)
+							})
+						: hasWhere(r)
+							? t(lang, k === 1 ? 'step.explainSetOne' : 'step.explainSet', { k })
+							: t(lang, 'step.explainSetAll', { k })
 				];
+				if (step.ambiguous)
+					lines.push(
+						t(
+							lang,
+							step.ambiguous === 1 ? 'step.explainSetAmbiguousOne' : 'step.explainSetAmbiguous',
+							{
+								a: step.ambiguous,
+								table: dmlTable(r)
+							}
+						)
+					);
 				const u = step.unchanged;
 				if (u)
 					lines.push(

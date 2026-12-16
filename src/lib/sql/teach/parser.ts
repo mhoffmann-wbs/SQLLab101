@@ -651,6 +651,54 @@ export function parseStatement(sql: string): Statement {
 		return { limit: n, offset, span: { start, end: lastEnd() } };
 	}
 
+	/** The JOINs (and comma-separated tables) after a FROM item. */
+	function joinList(): Join[] {
+		const joins: Join[] = [];
+		for (;;) {
+			const start = peek().start;
+			if (isOp(',')) {
+				next();
+				joins.push({
+					...tableRef(),
+					type: 'cross',
+					comma: true,
+					span: { start, end: lastEnd() }
+				});
+				continue;
+			}
+			if (isWord('NATURAL')) {
+				unsupported("The visualiser can't show NATURAL JOIN; write JOIN … ON");
+			}
+			let type: JoinType | undefined;
+			if (isWord('JOIN')) type = 'inner';
+			else if (isWord('INNER')) type = 'inner';
+			else if (isWord('LEFT')) type = 'left';
+			else if (isWord('RIGHT')) type = 'right';
+			else if (isWord('FULL')) type = 'full';
+			else if (isWord('CROSS')) type = 'cross';
+			if (!type) break;
+			if (!isWord('JOIN')) {
+				next();
+				if (isWord('OUTER')) {
+					if (type === 'inner' || type === 'cross') fail('OUTER goes with LEFT, RIGHT or FULL');
+					next();
+				}
+			}
+			expectWord('JOIN');
+			const ref = tableRef();
+			let on: Expr | undefined;
+			if (type !== 'cross') {
+				if (isWord('USING')) {
+					unsupported("The visualiser can't show USING yet; write ON a.x = b.x");
+				}
+				expectWord('ON');
+				on = expr();
+			}
+			joins.push({ ...ref, type, on, span: { start, end: lastEnd() } });
+		}
+		return joins;
+	}
+
 	/** SELECT … FROM … WHERE … GROUP BY … HAVING …, without ORDER BY / LIMIT. */
 	function selectCore(): SelectStmt {
 		const spans: SelectStmt['spans'] = {};
@@ -671,48 +719,7 @@ export function parseStatement(sql: string): Statement {
 			const fromTok = next();
 			from = tableRef();
 			spans.from = { start: fromTok.start, end: lastEnd() };
-			for (;;) {
-				const start = peek().start;
-				if (isOp(',')) {
-					next();
-					joins.push({
-						...tableRef(),
-						type: 'cross',
-						comma: true,
-						span: { start, end: lastEnd() }
-					});
-					continue;
-				}
-				if (isWord('NATURAL')) {
-					unsupported("The visualiser can't show NATURAL JOIN; write JOIN … ON");
-				}
-				let type: JoinType | undefined;
-				if (isWord('JOIN')) type = 'inner';
-				else if (isWord('INNER')) type = 'inner';
-				else if (isWord('LEFT')) type = 'left';
-				else if (isWord('RIGHT')) type = 'right';
-				else if (isWord('FULL')) type = 'full';
-				else if (isWord('CROSS')) type = 'cross';
-				if (!type) break;
-				if (!isWord('JOIN')) {
-					next();
-					if (isWord('OUTER')) {
-						if (type === 'inner' || type === 'cross') fail('OUTER goes with LEFT, RIGHT or FULL');
-						next();
-					}
-				}
-				expectWord('JOIN');
-				const ref = tableRef();
-				let on: Expr | undefined;
-				if (type !== 'cross') {
-					if (isWord('USING')) {
-						unsupported("The visualiser can't show USING yet; write ON a.x = b.x");
-					}
-					expectWord('ON');
-					on = expr();
-				}
-				joins.push({ ...ref, type, on, span: { start, end: lastEnd() } });
-			}
+			joins.push(...joinList());
 		} else if (!isQueryEnd() && !isWord('WHERE')) {
 			fail(`Expected FROM or a comma here, found “${peek().raw}”`);
 		}
@@ -866,13 +873,15 @@ export function parseStatement(sql: string): Statement {
 			if (sets.length) next();
 			const itemStart = peek().start;
 			let column = name();
+			let table: string | undefined;
 			if (isOp('.')) {
 				next();
+				table = column;
 				column = name();
 			}
 			expectOp('=');
 			if (isWord('DEFAULT')) unsupported("The visualiser can't show SET … = DEFAULT yet");
-			sets.push({ column, expr: expr(), span: { start: itemStart, end: lastEnd() } });
+			sets.push({ column, table, expr: expr(), span: { start: itemStart, end: lastEnd() } });
 		} while (isOp(','));
 		return sets;
 	}
@@ -1030,15 +1039,33 @@ export function parseStatement(sql: string): Statement {
 		const table = tableRef();
 		if (table.subquery) fail('Expected a table name after UPDATE');
 		const updateSpan = { start, end: lastEnd() };
+		// MySQL: UPDATE a JOIN b ON … SET … / UPDATE a, b SET …
+		const joins = joinList();
+		let joinStyle: UpdateStmt['joinStyle'] = joins.length ? 'join' : undefined;
 		const setStart = expectWord('SET').start;
 		const sets = setList();
 		const setSpan = { start: setStart, end: lastEnd() };
-		if (isWord('FROM')) unsupported("The visualiser can't show UPDATE … FROM yet");
+		// PostgreSQL / SQLite: UPDATE a SET … FROM b [JOIN …]
+		if (isWord('FROM')) {
+			if (joinStyle) fail('Expected WHERE here');
+			const fromStart = next().start;
+			const first = tableRef();
+			joins.push({
+				...first,
+				type: 'cross',
+				comma: true,
+				span: { start: fromStart, end: lastEnd() }
+			});
+			joins.push(...joinList());
+			joinStyle = 'from';
+		}
 		const w = where();
 		dmlExtras();
 		return {
 			kind: 'update',
 			table,
+			joins,
+			joinStyle,
 			bareAlias: bareAlias && table.alias !== undefined,
 			sets,
 			where: w.where,

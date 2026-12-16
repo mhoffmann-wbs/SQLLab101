@@ -543,6 +543,45 @@ describe('INSERT, UPDATE and DELETE', () => {
 		).toMatch(/near 'RETURNING title'/);
 	});
 
+	it('reads values from another table: UPDATE … FROM, MySQL UPDATE … JOIN', () => {
+		const tables = applyScript(
+			'CREATE TABLE deliveries (book_id INTEGER, quantity INTEGER); INSERT INTO deliveries VALUES (3, 10), (7, 5), (7, 1)',
+			{ dialect: 'postgres', tables: bookshop }
+		);
+		const go = (sql: string, dialect: Dialect) => runTeach(sql, { dialect, tables });
+		const err = (sql: string, dialect: Dialect) => teachError(() => go(sql, dialect)).message;
+		const from =
+			'UPDATE books SET stock = stock + d.quantity FROM deliveries d WHERE d.book_id = books.id';
+		const join =
+			'UPDATE books JOIN deliveries d ON d.book_id = books.id SET stock = stock + d.quantity';
+		for (const [sql, dialect] of [
+			[from, 'postgres'],
+			[join, 'mysql']
+		] as const) {
+			const r = go(sql, dialect);
+			expect(r.steps.find((s) => s.kind === 'join')).toBeDefined();
+			// book 7 matches two deliveries: changed once, with the first, and flagged
+			const update = r.steps.find((s) => s.kind === 'update')!;
+			expect(update).toMatchObject({ affected: 2, ambiguous: 1 });
+			expect(r.result.rows[2].cells.at(-1)).toBe(10);
+			expect(r.result.rows[6].cells.at(-1)).toBe(7);
+			// the hidden row position never shows
+			expect(r.steps.every((s) => s.view.columns.length < 10)).toBe(true);
+		}
+		expect(err(from, 'mysql')).toMatch(/near 'FROM deliveries d WHERE/);
+		expect(err(join, 'postgres')).toBe('syntax error at or near "JOIN"');
+		expect(err(join, 'sqlite')).toBe('near "JOIN": syntax error');
+		expect(err('UPDATE books SET books.stock = 1', 'postgres')).toBe(
+			'column "books" of relation "books" does not exist'
+		);
+		expect(err('UPDATE books SET books.stock = 1', 'sqlite')).toBe('near ".": syntax error');
+		expect(
+			teachError(() =>
+				go('UPDATE books b JOIN deliveries d ON d.book_id = b.id SET d.quantity = 0', 'mysql')
+			).kind
+		).toBe('unsupported');
+	});
+
 	it('fills DEFAULT and DEFAULT VALUES from the column defaults, per dialect', () => {
 		const tables = applyScript(
 			"CREATE TABLE notes (id INT PRIMARY KEY, body TEXT DEFAULT 'none', stars INT DEFAULT 3)",

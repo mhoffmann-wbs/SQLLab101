@@ -167,6 +167,8 @@ export interface Returning {
 
 export interface SetItem {
 	column: string;
+	/** SET t.column = …: the qualifier as written (PostgreSQL and SQLite refuse one). */
+	table?: string;
 	expr: Expr;
 	span: Span;
 }
@@ -206,10 +208,16 @@ export interface InsertStmt {
 	spans: { insert: Span; values?: Span; query?: Span; rowAlias?: Span };
 }
 
-/** UPDATE table [alias] SET column = expr, … [WHERE …]. */
+/**
+ * UPDATE table [alias] SET column = expr, … [FROM …] [WHERE …], or MySQL's UPDATE table JOIN … ON …
+ * SET … [WHERE …]: the other tables are joins after the target (FROM's first table as a comma join).
+ */
 export interface UpdateStmt {
 	kind: 'update';
 	table: TableRef;
+	/** Tables joined to the target: UPDATE … FROM (PostgreSQL, SQLite) or UPDATE … JOIN / , (MySQL). */
+	joins: Join[];
+	joinStyle?: 'from' | 'join';
 	sets: SetItem[];
 	where?: Expr;
 	/** The alias was written without AS (SQLite rejects that here). */
