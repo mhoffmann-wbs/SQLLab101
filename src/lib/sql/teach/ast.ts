@@ -264,7 +264,17 @@ export interface ColumnSpec {
 	span: Span;
 }
 
-/** CREATE TABLE [IF NOT EXISTS] name (columns and table constraints). */
+/** A table constraint, in CREATE TABLE or ALTER TABLE … ADD [CONSTRAINT name] …. */
+export type TableConstraint =
+	| { kind: 'primaryKey'; columns: string[] }
+	| { kind: 'unique'; columns: string[] }
+	| { kind: 'check'; expr: Expr; text: string }
+	| { kind: 'foreignKey'; columns: string[]; ref: ReferenceSpec };
+
+/**
+ * CREATE TABLE [IF NOT EXISTS] name (columns and table constraints), or CREATE TABLE name AS query:
+ * a table made from the query's result (no columns written then).
+ */
 export interface CreateTableStmt {
 	kind: 'create';
 	table: string;
@@ -274,7 +284,24 @@ export interface CreateTableStmt {
 	uniques: string[][];
 	foreignKeys: (ReferenceSpec & { columns: string[] })[];
 	checks: { expr: Expr; text: string }[];
+	/** CONSTRAINT name before a table constraint: constraint key (see `constraintKey`) → name. */
+	names?: Record<string, string>;
+	query?: Query;
 	spans: { create: Span; body: Span };
+}
+
+/** How a constraint is found in TableDef.constraintNames: 'pk', 'unique:a,b', 'check:<text>', 'fk:col'. */
+export function constraintKey(c: TableConstraint): string {
+	switch (c.kind) {
+		case 'primaryKey':
+			return 'pk';
+		case 'unique':
+			return `unique:${c.columns.join(',')}`;
+		case 'check':
+			return `check:${c.text}`;
+		case 'foreignKey':
+			return `fk:${c.columns[0]}`;
+	}
 }
 
 /** DROP TABLE [IF EXISTS] name. */
@@ -289,9 +316,26 @@ export type AlterAction =
 	| { kind: 'addColumn'; column: ColumnSpec }
 	| { kind: 'dropColumn'; column: string }
 	| { kind: 'renameColumn'; from: string; to: string }
-	| { kind: 'renameTable'; to: string };
+	| { kind: 'renameTable'; to: string }
+	| { kind: 'addConstraint'; constraint: TableConstraint; name?: string }
+	/**
+	 * ALTER [COLUMN] c [SET DATA] TYPE t [USING expr] (PostgreSQL) or MODIFY [COLUMN] c t … (MySQL, the
+	 * whole column definition). `typeSpan`: from TYPE / SET to the end, for MySQL's error.
+	 */
+	| {
+			kind: 'alterType';
+			column: string;
+			spec: ColumnSpec;
+			using?: Expr;
+			style: 'alter' | 'modify';
+			setData: boolean;
+			typeSpan: Span;
+	  };
 
-/** ALTER TABLE name ADD COLUMN … | DROP COLUMN … | RENAME COLUMN … TO … | RENAME TO …. */
+/**
+ * ALTER TABLE name ADD COLUMN … | ADD [CONSTRAINT n] … | DROP COLUMN … | RENAME COLUMN … TO … |
+ * RENAME TO … | ALTER COLUMN … TYPE … | MODIFY ….
+ */
 export interface AlterTableStmt {
 	kind: 'alter';
 	table: string;

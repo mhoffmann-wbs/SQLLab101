@@ -784,4 +784,92 @@ describe('CREATE, ALTER and DROP TABLE', () => {
 			'writers.id'
 		);
 	});
+
+	it('makes a table from a query with CREATE TABLE … AS', () => {
+		const r = run(
+			'CREATE TABLE cheap AS SELECT id, title, price, 1 + 1 FROM books WHERE price < 10'
+		);
+		expect(r.steps.map((s) => s.kind)).toEqual(['from', 'where', 'select', 'create']);
+		expect(r.result.columns.map((c) => c.name)).toEqual(['id', 'title', 'price', '?column?']);
+		const cheap = r.tables.find((t) => t.name === 'cheap')!;
+		expect(cheap.primaryKey).toEqual([]);
+		expect(cheap.columns[2]).toMatchObject({ type: 'decimal', scale: 2 });
+		// SQLite numbers repeated column names
+		expect(
+			run(
+				'CREATE TABLE t AS SELECT b.id, a.id FROM books b JOIN authors a ON a.id = b.author_id',
+				'sqlite'
+			).result.columns.map((c) => c.name)
+		).toEqual(['id', 'id:1']);
+		expect(
+			teachError(() =>
+				run('CREATE TABLE t AS SELECT b.id, a.id FROM books b JOIN authors a ON a.id = b.author_id')
+			).message
+		).toBe('column "id" specified more than once');
+	});
+
+	it('adds constraints to a table, checking its rows first', () => {
+		const err = (sql: string, dialect: Dialect = 'postgres') =>
+			teachError(() => run(sql, dialect)).message;
+		expect(err('ALTER TABLE books ADD CHECK (price > 10)')).toBe(
+			'check constraint "books_price_check" of relation "books" is violated by some row'
+		);
+		expect(err('ALTER TABLE books ADD CHECK (price > 10)', 'sqlite')).toBe('constraint failed');
+		expect(err('ALTER TABLE books ADD CONSTRAINT one_each UNIQUE (author_id)')).toBe(
+			'could not create unique index "one_each"'
+		);
+		expect(err('ALTER TABLE books ADD CONSTRAINT one_each UNIQUE (author_id)', 'mysql')).toBe(
+			"Duplicate entry '1' for key 'books.one_each'"
+		);
+		expect(err('ALTER TABLE customers ADD UNIQUE (email)', 'sqlite')).toBe(
+			'near "UNIQUE": syntax error'
+		);
+		// a named constraint keeps its name in later errors
+		const tables = applyScript('ALTER TABLE books ADD CONSTRAINT price_ok CHECK (price > 0)', {
+			dialect: 'sqlite',
+			tables: bookshop
+		});
+		expect(
+			teachError(() =>
+				runTeach('UPDATE books SET price = -1 WHERE id = 1', { dialect: 'sqlite', tables })
+			).message
+		).toBe('CHECK constraint failed: price_ok');
+		const pk = applyScript('CREATE TABLE t (a INTEGER, b TEXT)', {
+			dialect: 'postgres',
+			tables: bookshop
+		});
+		const added = runTeach('ALTER TABLE t ADD PRIMARY KEY (a)', {
+			dialect: 'postgres',
+			tables: pk
+		});
+		expect(added.tables.find((t) => t.name === 't')).toMatchObject({ primaryKey: ['a'] });
+	});
+
+	it('changes a column type: PostgreSQL ALTER COLUMN … TYPE, MySQL MODIFY', () => {
+		const r = run('ALTER TABLE books ALTER COLUMN price TYPE INTEGER');
+		expect(r.result.rows[0].cells[5]).toBe(15);
+		const changed = r.steps[0].view.rows.filter((x) => x.state === 'changed');
+		expect(changed.length).toBeGreaterThan(0);
+		expect(teachError(() => run('ALTER TABLE books ALTER COLUMN title TYPE INTEGER')).message).toBe(
+			'column "title" cannot be cast automatically to type integer'
+		);
+		expect(
+			run('ALTER TABLE books ALTER COLUMN stock TYPE BOOLEAN USING stock > 0').result.rows[2]
+				.cells[6]
+		).toBe(false);
+		expect(
+			teachError(() => run('ALTER TABLE books ALTER COLUMN stock TYPE TEXT', 'sqlite')).message
+		).toBe('near "TYPE": syntax error');
+		expect(teachError(() => run('ALTER TABLE books MODIFY stock BIGINT')).message).toBe(
+			'syntax error at or near "MODIFY"'
+		);
+		const modify = run('ALTER TABLE books MODIFY title VARCHAR(40)', 'mysql');
+		// MODIFY drops the NOT NULL it doesn't repeat
+		const title = modify.tables.find((t) => t.name === 'books')!.columns[1];
+		expect(title.length).toBe(40);
+		expect(title.notNull).toBeUndefined();
+		expect(
+			teachError(() => run('ALTER TABLE books MODIFY title VARCHAR(5)', 'mysql')).message
+		).toBe("Data truncated for column 'title' at row 1");
+	});
 });

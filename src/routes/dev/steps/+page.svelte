@@ -90,6 +90,30 @@
 	/>
 	<h2>ALTER TABLE</h2>
 	<StepPlayer sql="ALTER TABLE authors DROP COLUMN born_year" start="alter" />
+	<h2 id="alter-type">ALTER COLUMN … TYPE / MODIFY</h2>
+	<StepPlayer
+		sql={{
+			sql: 'ALTER TABLE books ALTER COLUMN price TYPE INTEGER',
+			mysql: 'ALTER TABLE books MODIFY price INT'
+		}}
+		start="alter"
+	/>
+	<h2 id="add-constraint">ADD CONSTRAINT</h2>
+	<StepPlayer sql="ALTER TABLE books ADD CONSTRAINT stock_ok CHECK (stock >= 0)" start="alter" />
+	<h2 id="create-as">CREATE TABLE … AS</h2>
+	<StepPlayer
+		sql="CREATE TABLE cheap AS SELECT id, title, price FROM books WHERE price < 12"
+		start="create"
+	/>
+	<h2 id="update-from">UPDATE … FROM</h2>
+	<StepPlayer
+		sql={{
+			sql: "UPDATE books SET stock = 0 FROM authors a WHERE a.id = books.author_id AND a.country = 'UK'",
+			mysql:
+				"UPDATE books JOIN authors a ON a.id = books.author_id SET stock = 0 WHERE a.country = 'UK'"
+		}}
+		start="update"
+	/>
 	<h2>Per-dialect snippet</h2>
 	<StepPlayer
 		sql={{

@@ -9,7 +9,7 @@ import { bookshop, datasetScript } from '../dataset/index.ts';
 import { createNodeEngine } from '../engines/node.ts';
 import { textFor, type SqlSnippet } from '../dialects/snippet.ts';
 import type { Engine, Runnable } from '../types.ts';
-import { corpus } from './corpus.ts';
+import { corpus, isCorpusCase } from './corpus.ts';
 import { asStatementResult, runTeach } from './run.ts';
 import { applyScript } from './script.ts';
 
@@ -24,12 +24,11 @@ const moduleExamples = import.meta.glob<{
 interface Case {
 	sql: SqlSnippet;
 	setup?: SqlSnippet;
+	only?: Runnable;
 	from: string;
 }
 const cases: Case[] = [
-	...corpus.map((c) =>
-		typeof c === 'object' && 'setup' in c ? { ...c, from: 'corpus' } : { sql: c, from: 'corpus' }
-	),
+	...corpus.map((c) => (isCorpusCase(c) ? { ...c, from: 'corpus' } : { sql: c, from: 'corpus' })),
 	...Object.entries(moduleExamples).flatMap(([path, mod]) =>
 		Object.entries(mod.default).map(([name, sql]) => ({
 			sql,
@@ -52,11 +51,13 @@ afterAll(async () => {
 
 describe.each(['postgres', 'sqlite'] as const)('teaching engine vs %s', (dialect) => {
 	it.each(
-		cases.map((c) => ({
-			...c,
-			sql: textFor(c.sql, dialect),
-			setup: c.setup && textFor(c.setup, dialect)
-		}))
+		cases
+			.filter((c) => !c.only || c.only === dialect)
+			.map((c) => ({
+				...c,
+				sql: textFor(c.sql, dialect),
+				setup: c.setup && textFor(c.setup, dialect)
+			}))
 	)('$sql ($from)', async ({ sql, setup }) => {
 		const engine = engines[dialect];
 		const tables = setup ? applyScript(setup, { dialect, tables: bookshop }) : bookshop;

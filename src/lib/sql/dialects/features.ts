@@ -484,8 +484,8 @@ export const features = {
 			mysql: 'ALTER TABLE books MODIFY stock BIGINT NOT NULL'
 		},
 		note: {
-			en: 'SQLite’s ALTER TABLE is limited: it can add, rename and drop columns, but not change a type or add a constraint. It also can’t add a UNIQUE or PRIMARY KEY column, or drop one.',
-			de: 'SQLites ALTER TABLE ist eingeschränkt: Es kann Spalten hinzufügen, umbenennen und entfernen, aber keinen Typ ändern und keinen Constraint hinzufügen. Es kann auch keine UNIQUE- oder PRIMARY-KEY-Spalte hinzufügen oder entfernen.'
+			en: 'SQLite’s ALTER TABLE is limited: it can add, rename and drop columns and add a CHECK, but not change a type or add a UNIQUE, PRIMARY KEY or FOREIGN KEY constraint. It also can’t add a UNIQUE or PRIMARY KEY column, or drop one.',
+			de: 'SQLites ALTER TABLE ist eingeschränkt: Es kann Spalten hinzufügen, umbenennen und entfernen und einen CHECK hinzufügen, aber keinen Typ ändern und keinen UNIQUE-, PRIMARY-KEY- oder FOREIGN-KEY-Constraint hinzufügen. Es kann auch keine UNIQUE- oder PRIMARY-KEY-Spalte hinzufügen oder entfernen.'
 		}
 	},
 	explain: {

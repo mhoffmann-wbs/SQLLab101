@@ -372,6 +372,12 @@ describe('creating tables', () => {
 		expect(await ok('postgres', 'ALTER TABLE books ALTER COLUMN stock TYPE BIGINT')).toBe(true);
 		expect(await ok('sqlite', 'ALTER TABLE books ALTER COLUMN stock TYPE BIGINT')).toBe(false);
 		expect(await ok('sqlite', 'ALTER TABLE books ADD COLUMN isbn TEXT UNIQUE')).toBe(false);
+		// SQLite adds a CHECK to an existing table, but no other constraint
+		expect(await ok('sqlite', 'ALTER TABLE books ADD CONSTRAINT stock_ok CHECK (stock >= 0)')).toBe(
+			true
+		);
+		expect(await ok('sqlite', 'ALTER TABLE customers ADD UNIQUE (email)')).toBe(false);
+		expect(await ok('postgres', 'ALTER TABLE customers ADD UNIQUE (email)')).toBe(true);
 		await fresh();
 	});
 });

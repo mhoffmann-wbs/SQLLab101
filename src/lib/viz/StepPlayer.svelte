@@ -492,6 +492,14 @@
 			case 'create': {
 				const table = dmlTable(r);
 				if (step.existed) return [t(lang, 'step.explainCreateExists', { table })];
+				if (step.ddl?.kind === 'create' && step.ddl.query)
+					return [
+						t(lang, 'step.explainCreateAs', {
+							table,
+							n: step.view.rows.length,
+							c: step.view.columns.length
+						})
+					];
 				return [
 					t(lang, 'step.explainCreate', { table, c: step.view.columns.length }),
 					t(lang, 'step.explainCreateBadges')
@@ -523,6 +531,34 @@
 						return [t(lang, 'step.explainRenameColumn', { from: a.from, to: a.to })];
 					case 'renameTable':
 						return [t(lang, 'step.explainRenameTable', { from: table, to: a.to })];
+					case 'addConstraint': {
+						const c = a.constraint;
+						const rule =
+							c.kind === 'check'
+								? `CHECK (${c.text})`
+								: c.kind === 'primaryKey'
+									? `PRIMARY KEY (${c.columns.join(', ')})`
+									: c.kind === 'unique'
+										? `UNIQUE (${c.columns.join(', ')})`
+										: `FOREIGN KEY (${c.columns[0]}) → ${c.ref.table}`;
+						return [t(lang, 'step.explainAddConstraint', { table, rule })];
+					}
+					case 'alterType': {
+						const k = step.view.rows.filter((x) => x.state === 'changed').length;
+						const key = a.style === 'modify' ? 'step.explainModify' : 'step.explainAlterType';
+						return [
+							t(lang, key, { column: a.column, type: a.spec.declared }),
+							...(k
+								? [
+										t(
+											lang,
+											k === 1 ? 'step.explainAlterTypeChangedOne' : 'step.explainAlterTypeChanged',
+											{ k }
+										)
+									]
+								: [])
+						];
+					}
 				}
 				return [];
 			}

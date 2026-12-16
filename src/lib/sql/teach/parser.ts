@@ -30,8 +30,10 @@ import type {
 	UpdateStmt,
 	WindowSpec,
 	OnConflict,
-	Returning
+	Returning,
+	TableConstraint
 } from './ast.ts';
+import { constraintKey } from './ast.ts';
 import { TeachError, tokenize, type Token } from './lexer.ts';
 
 /** Clauses that are valid SQL but come in later chapters. */
@@ -1095,12 +1097,34 @@ export function parseStatement(sql: string): Statement {
 	}
 
 	// --- CREATE / ALTER / DROP TABLE ---
-	/** [CONSTRAINT name]: names are allowed and ignored. */
-	function constraintName() {
-		if (isWord('CONSTRAINT')) {
+	/** [CONSTRAINT name]: kept for table constraints, ignored on a column. */
+	function constraintName(): string | undefined {
+		if (!isWord('CONSTRAINT')) return undefined;
+		next();
+		return name();
+	}
+	/** PRIMARY KEY (…) | UNIQUE (…) | CHECK (…) | FOREIGN KEY (…) REFERENCES …; undefined if none follows. */
+	function tableConstraint(): TableConstraint | undefined {
+		if (isWord('PRIMARY')) {
 			next();
-			name();
+			expectWord('KEY');
+			return { kind: 'primaryKey', columns: nameList() };
 		}
+		if (isWord('UNIQUE')) {
+			next();
+			return { kind: 'unique', columns: nameList() };
+		}
+		if (isWord('CHECK')) return { kind: 'check', ...check() };
+		if (isWord('FOREIGN')) {
+			next();
+			expectWord('KEY');
+			const columns = nameList();
+			if (columns.length > 1)
+				unsupported("The visualiser can't show foreign keys over several columns");
+			if (!isWord('REFERENCES')) fail('Expected REFERENCES here');
+			return { kind: 'foreignKey', columns, ref: references() };
+		}
+		return undefined;
 	}
 	function nameList(): string[] {
 		expectOp('(');
@@ -1150,9 +1174,8 @@ export function parseStatement(sql: string): Statement {
 		}
 		return ref;
 	}
-	function columnSpec(): ColumnSpec {
-		const start = peek().start;
-		const colName = name();
+	/** A column type: VARCHAR(40), NUMERIC(6, 2), DOUBLE PRECISION, … */
+	function typeSpec(colName: string): Pick<ColumnSpec, 'declared' | 'typeName' | 'args'> {
 		const typeTok = peek();
 		if (typeTok.type !== 'word') fail(`Expected a type for the column ${colName}`);
 		let typeName = next().value;
@@ -1171,12 +1194,14 @@ export function parseStatement(sql: string): Statement {
 			}
 			expectOp(')');
 		}
-		const declared = sql.slice(typeTok.start, lastEnd()).toUpperCase();
+		return { declared: sql.slice(typeTok.start, lastEnd()).toUpperCase(), typeName, args };
+	}
+	function columnSpec(): ColumnSpec {
+		const start = peek().start;
+		const colName = name();
 		const col: ColumnSpec = {
 			name: colName,
-			declared,
-			typeName,
-			args,
+			...typeSpec(colName),
 			notNull: false,
 			primaryKey: false,
 			unique: false,
@@ -1249,8 +1274,6 @@ export function parseStatement(sql: string): Statement {
 		}
 		const table = name();
 		const createSpan = { start, end: lastEnd() };
-		if (isWord('AS')) unsupported("The visualiser can't show CREATE TABLE … AS SELECT yet");
-		const bodyStart = expectOp('(').start;
 		const stmt: CreateTableStmt = {
 			kind: 'create',
 			table,
@@ -1261,34 +1284,34 @@ export function parseStatement(sql: string): Statement {
 			checks: [],
 			spans: { create: createSpan, body: createSpan }
 		};
+		if (isWord('AS')) {
+			const asStart = next().start;
+			if (startsQuery())
+				unsupported(
+					"The visualiser can't show CREATE TABLE … AS (…) yet; leave out the parentheses"
+				);
+			if (!isWord('SELECT') && !isWord('WITH')) fail('Expected SELECT here');
+			stmt.query = query();
+			stmt.spans.body = { start: asStart, end: lastEnd() };
+			return stmt;
+		}
+		const bodyStart = expectOp('(').start;
+		let items = 0;
 		do {
-			if (
-				stmt.columns.length ||
-				stmt.primaryKey ||
-				stmt.uniques.length ||
-				stmt.checks.length ||
-				stmt.foreignKeys.length
-			)
-				next();
-			constraintName();
-			if (isWord('PRIMARY')) {
-				next();
-				expectWord('KEY');
+			if (items++) next();
+			const cName = constraintName();
+			const c = tableConstraint();
+			if (!c) {
+				stmt.columns.push(columnSpec());
+				continue;
+			}
+			if (cName) (stmt.names ??= {})[constraintKey(c)] = cName;
+			if (c.kind === 'primaryKey') {
 				if (stmt.primaryKey) fail('Only one PRIMARY KEY per table');
-				stmt.primaryKey = nameList();
-			} else if (isWord('UNIQUE')) {
-				next();
-				stmt.uniques.push(nameList());
-			} else if (isWord('CHECK')) stmt.checks.push(check());
-			else if (isWord('FOREIGN')) {
-				next();
-				expectWord('KEY');
-				const columns = nameList();
-				if (columns.length > 1)
-					unsupported("The visualiser can't show foreign keys over several columns");
-				if (!isWord('REFERENCES')) fail('Expected REFERENCES here');
-				stmt.foreignKeys.push({ columns, ...references() });
-			} else stmt.columns.push(columnSpec());
+				stmt.primaryKey = c.columns;
+			} else if (c.kind === 'unique') stmt.uniques.push(c.columns);
+			else if (c.kind === 'check') stmt.checks.push({ expr: c.expr, text: c.text });
+			else stmt.foreignKeys.push({ columns: c.columns, ...c.ref });
 		} while (isOp(','));
 		expectOp(')');
 		stmt.spans.body = { start: bodyStart, end: lastEnd() };
@@ -1322,16 +1345,14 @@ export function parseStatement(sql: string): Statement {
 		let action: AlterAction;
 		if (isWord('ADD')) {
 			next();
-			if (
-				isWord('CONSTRAINT') ||
-				isWord('PRIMARY') ||
-				isWord('UNIQUE') ||
-				isWord('CHECK') ||
-				isWord('FOREIGN')
-			)
-				unsupported("The visualiser can't show ADD CONSTRAINT yet");
-			if (isWord('COLUMN')) next();
-			action = { kind: 'addColumn', column: columnSpec() };
+			const cName = constraintName();
+			const c = tableConstraint();
+			if (c) action = { kind: 'addConstraint', constraint: c, name: cName };
+			else if (cName) return fail('Expected PRIMARY KEY, UNIQUE, CHECK or FOREIGN KEY here');
+			else {
+				if (isWord('COLUMN')) next();
+				action = { kind: 'addColumn', column: columnSpec() };
+			}
 		} else if (isWord('DROP')) {
 			next();
 			if (isWord('CONSTRAINT')) unsupported("The visualiser can't show DROP CONSTRAINT yet");
@@ -1348,9 +1369,59 @@ export function parseStatement(sql: string): Statement {
 				expectWord('TO');
 				action = { kind: 'renameColumn', from, to: name() };
 			}
-		} else if (isWord('ALTER') || isWord('MODIFY') || isWord('CHANGE')) {
-			return unsupported("The visualiser can't show changing a column's type yet");
-		} else return fail('Expected ADD, DROP or RENAME here');
+		} else if (isWord('ALTER')) {
+			next();
+			if (isWord('COLUMN')) next();
+			const column = name();
+			const typeStart = peek().start;
+			let setData = false;
+			if (isWord('SET') && isWord('DATA', 1)) {
+				next();
+				next();
+				setData = true;
+			}
+			if (!isWord('TYPE')) unsupported("The visualiser can't show ALTER COLUMN … SET / DROP yet");
+			next();
+			const spec: ColumnSpec = {
+				name: column,
+				...typeSpec(column),
+				notNull: false,
+				primaryKey: false,
+				unique: false,
+				span: { start: typeStart, end: lastEnd() }
+			};
+			let using: Expr | undefined;
+			if (isWord('USING')) {
+				next();
+				using = expr();
+			}
+			action = {
+				kind: 'alterType',
+				column,
+				spec,
+				using,
+				style: 'alter',
+				setData,
+				typeSpan: { start: typeStart, end: lastEnd() }
+			};
+		} else if (isWord('MODIFY')) {
+			next();
+			if (isWord('COLUMN')) next();
+			const typeStart = peek().start;
+			const spec = columnSpec();
+			action = {
+				kind: 'alterType',
+				column: spec.name,
+				spec,
+				style: 'modify',
+				setData: false,
+				typeSpan: { start: typeStart, end: lastEnd() }
+			};
+		} else if (isWord('CHANGE')) {
+			return unsupported(
+				"The visualiser can't show CHANGE COLUMN yet; write MODIFY or RENAME COLUMN"
+			);
+		} else return fail('Expected ADD, DROP, RENAME or ALTER here');
 		if (isOp(',')) unsupported('The visualiser shows one change per ALTER TABLE');
 		return {
 			kind: 'alter',

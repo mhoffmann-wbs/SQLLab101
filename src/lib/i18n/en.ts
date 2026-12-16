@@ -191,6 +191,18 @@ export default {
 		'ON DELETE SET NULL: {k} rows of {table} pointed to the deleted rows. They stay, but their reference is now NULL.',
 	'step.explainCreate':
 		'CREATE TABLE makes the new table {table} with {c} columns. It has no rows yet.',
+	'step.explainCreateAs':
+		'CREATE TABLE … AS stores the query’s result as the new table {table}: {n} rows, {c} columns. Each column takes its name and type from the query; rules such as PRIMARY KEY or NOT NULL are not copied.',
+	'step.explainAddConstraint':
+		'ADD gives the table {table} a new rule: {rule}. The database first checks every row already in the table; a single row that breaks the rule makes the whole statement fail. From now on every INSERT and UPDATE is checked as well.',
+	'step.explainAlterType':
+		'The column {column} gets the type {type}. Every value already in it is converted to the new type.',
+	'step.explainModify':
+		'MODIFY replaces the whole definition of {column}: type {type}. A NOT NULL or DEFAULT you don’t write again is gone. Every value already in the column is converted.',
+	'step.explainAlterTypeChanged':
+		'{k} values look different after the conversion; the old value is shown struck through.',
+	'step.explainAlterTypeChangedOne':
+		'1 value looks different after the conversion; the old value is shown struck through.',
 	'step.explainCreateBadges':
 		'Under each column name you see its type and its rules (constraints). The database checks these rules for every row you insert or change later.',
 	'step.explainCreateExists':

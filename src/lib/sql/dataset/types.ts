@@ -47,6 +47,11 @@ export interface TableDef {
 	uniques?: string[][];
 	/** Table-level CHECK (…) constraints, as SQL text. */
 	checks?: string[];
+	/**
+	 * Constraints given a name with CONSTRAINT name: 'pk', 'unique:a,b', 'check:<text>' or 'fk:column'
+	 * → the name. The others get each dialect's generated name.
+	 */
+	constraintNames?: Record<string, string>;
 }
 
 /** Digits after the point a decimal column keeps; undefined if it keeps every digit. */

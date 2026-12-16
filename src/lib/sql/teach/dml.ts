@@ -113,7 +113,7 @@ function rejectsNull(table: TableDef, c: ColumnDef, dialect: Dialect): boolean {
 const isNumeric = (s: string) => /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/.test(s);
 
 /** A value as the column stores it (PostgreSQL/MySQL convert or reject, SQLite keeps most values). */
-function assign(
+export function assign(
 	value: Cell,
 	info: ColInfo,
 	col: ColumnDef,
@@ -207,15 +207,36 @@ function assign(
 	}
 }
 
-/** The CHECK constraints of a table: the expression's text and each dialect's constraint name. */
-function checksOf(table: TableDef): { text: string; pg: string; mysql: string }[] {
-	const list = table.columns
+/**
+ * The CHECK constraints of a table: the expression's text and each dialect's name for it (SQLite
+ * reports a named constraint by its name, an unnamed one by its text). PostgreSQL names an unnamed
+ * check after its column if it uses exactly one (books_price_check), else books_check, and numbers
+ * repeats (books_check1).
+ */
+function checksOf(table: TableDef): { text: string; pg: string; mysql: string; sqlite: string }[] {
+	const names = table.constraintNames ?? {};
+	const used = new Set<string>();
+	const unique = (base: string) => {
+		let name = base;
+		for (let i = 1; used.has(name); i++) name = `${base}${i}`;
+		used.add(name);
+		return name;
+	};
+	const list: { text: string; pg: string; named?: string }[] = table.columns
 		.filter((c) => c.check)
-		.map((c) => ({ text: c.check!, pg: `${table.name}_${c.name}_check` }));
-	(table.checks ?? []).forEach((text, i) =>
-		list.push({ text, pg: `${table.name}_check${i ? i : ''}` })
-	);
-	return list.map((c, i) => ({ ...c, mysql: `${table.name}_chk_${i + 1}` }));
+		.map((c) => ({ text: c.check!, pg: unique(`${table.name}_${c.name}_check`) }));
+	for (const text of table.checks ?? []) {
+		const named = names[`check:${text}`];
+		const item = parse(`SELECT ${text}`).selects[0].items[0];
+		const cols = new Set(item.kind === 'expr' ? columnsIn(item.expr).map((c) => c.name) : []);
+		const base = cols.size === 1 ? `${table.name}_${[...cols][0]}_check` : `${table.name}_check`;
+		list.push({ text, pg: named ?? unique(base), named });
+	}
+	return list.map((c, i) => ({
+		...c,
+		mysql: c.named ?? `${table.name}_chk_${i + 1}`,
+		sqlite: c.named ?? c.text
+	}));
 }
 
 /** TRUE, FALSE or NULL for a CHECK expression on one row of the table. */
@@ -245,18 +266,17 @@ function checkRow(text: string, table: TableDef, row: Cell[], dialect: Dialect):
 /** The primary key and the UNIQUE keys of a table, with each dialect's constraint name. */
 function keysOf(table: TableDef): { cols: string[]; pg: string; mysql: string }[] {
 	const name = table.name;
+	const names = table.constraintNames ?? {};
+	const unique = (cols: string[]) => {
+		const named = names[`unique:${cols.join(',')}`];
+		return { cols, pg: named ?? `${name}_${cols.join('_')}_key`, mysql: named ?? cols[0] };
+	};
 	return [
 		...(table.primaryKey.length
-			? [{ cols: table.primaryKey, pg: `${name}_pkey`, mysql: 'PRIMARY' }]
+			? [{ cols: table.primaryKey, pg: names.pk ?? `${name}_pkey`, mysql: 'PRIMARY' }]
 			: []),
-		...table.columns
-			.filter((c) => c.unique)
-			.map((c) => ({ cols: [c.name], pg: `${name}_${c.name}_key`, mysql: c.name })),
-		...(table.uniques ?? []).map((cols) => ({
-			cols,
-			pg: `${name}_${cols.join('_')}_key`,
-			mysql: cols[0]
-		}))
+		...table.columns.filter((c) => c.unique).map((c) => unique([c.name])),
+		...(table.uniques ?? []).map(unique)
 	];
 }
 
@@ -312,7 +332,7 @@ export function checkConstraints(
 				dialect === 'postgres'
 					? `new row for relation "${name}" violates check constraint "${c.pg}"`
 					: dialect === 'sqlite'
-						? `CHECK constraint failed: ${c.text}`
+						? `CHECK constraint failed: ${c.sqlite}`
 						: `Check constraint '${c.mysql}' is violated.`
 			);
 		}
@@ -335,7 +355,7 @@ export function checkConstraints(
 			if (v === null || present.has(groupKey([v], dialect))) continue;
 			fail(
 				dialect === 'postgres'
-					? `insert or update on table "${name}" violates foreign key constraint "${name}_${c.name}_fkey"`
+					? `insert or update on table "${name}" violates foreign key constraint "${table.constraintNames?.[`fk:${c.name}`] ?? `${name}_${c.name}_fkey`}"`
 					: dialect === 'sqlite'
 						? 'FOREIGN KEY constraint failed'
 						: `Cannot add or update a child row: a foreign key constraint fails (${name}.${c.name} → ${pt}.${pc})`
@@ -356,7 +376,7 @@ export function checkConstraints(
 			if (!orphan) continue;
 			fail(
 				dialect === 'postgres'
-					? `update or delete on table "${name}" violates foreign key constraint "${child.name}_${c.name}_fkey" on table "${child.name}"`
+					? `update or delete on table "${name}" violates foreign key constraint "${child.constraintNames?.[`fk:${c.name}`] ?? `${child.name}_${c.name}_fkey`}" on table "${child.name}"`
 					: dialect === 'sqlite'
 						? 'FOREIGN KEY constraint failed'
 						: `Cannot delete or update a parent row: a foreign key constraint fails (${child.name}.${c.name} → ${name})`

@@ -215,7 +215,7 @@ Learned in Phases 1–2 (use in the content):
       type (PostgreSQL/MySQL round and reject, SQLite keeps), SQLite numbers a NULL INTEGER PRIMARY KEY,
       constraints NOT NULL / primary key / UNIQUE (MySQL case-insensitive) / foreign keys (both directions)
       with each dialect's message. Crosscheck compares the table after the change and the row count.
-      Later: UPDATE … FROM, DEFAULT (RETURNING and upserts: Phase 7).
+      Later: UPDATE … FROM, DEFAULT (RETURNING and upserts: Phase 7; UPDATE … FROM and DEFAULT: Phase 8 ✓).
 - [x] Chapter 11, 4 modules: changing-data/{insert, update, delete, upsert} (every data-changing panel is
       `fresh`; upsert without a step-through); missions `changing-data-delivery-day`,
       `changing-data-spring-cleaning` (state goals). Chapter tile art. Mission messages render `code`.
@@ -227,7 +227,7 @@ Learned in Phases 1–2 (use in the content):
       DELETE adds a 'cascade' step per table ON DELETE changed. Inserts check CHECK, VARCHAR length, NUMERIC
       precision, defaults, PostgreSQL's identity sequence. `applyScript()`; `<StepPlayer setup={…}>`;
       examples.ts may export `setup` (crosscheck runs it first). Later: CREATE TABLE … AS, ADD CONSTRAINT,
-      ALTER COLUMN TYPE, ON UPDATE, timestamps.
+      ALTER COLUMN TYPE (Phase 8 ✓), ON UPDATE, timestamps.
 - [x] Chapter 12, 4 modules: creating-tables/{create-table, constraints, foreign-keys, alter-table}; missions
       `creating-tables-reader-reviews`, `creating-tables-wishlists` (state goals that check a table's design
       through per-dialect catalog queries: PostgreSQL `pg_constraint` / `information_schema`, SQLite pragmas).
@@ -291,10 +291,26 @@ Learned in Phases 1–2 (use in the content):
 
 The open "Later" notes of Phases 2–6, in the order to do them. Tick an item here and in its phase note.
 
-- [ ] Changing data and creating tables (Phase 6 "Later"): `UPDATE … FROM` and SET with a subquery; `DEFAULT` /
-      `DEFAULT VALUES` in INSERT, then the insert module's RETURNING example (new ids back, on a table with an
-      identity column); `CREATE TABLE … AS SELECT`, `ADD CONSTRAINT`, `ALTER COLUMN TYPE`. Unlocks the
-      `changing-data/update` and `creating-tables/*` backlog examples.
+- [x] Changing data and creating tables (Phase 6 "Later"). Teaching engine: `DEFAULT` in VALUES (SQLite: syntax
+      error) and `DEFAULT VALUES` (MySQL: syntax error); `UPDATE … SET … FROM` (PostgreSQL, SQLite) and MySQL's
+      `UPDATE … JOIN … ON` / `UPDATE a, b`, each dialect refusing the other form: the other tables are joins
+      after the target, a hidden row-position column leads each joined row back to its target row, a row with
+      several matches changes once and the SET step warns; qualified SET columns refused as PostgreSQL /
+      SQLite do (SET with a subquery already worked). `CREATE TABLE … AS SELECT` (the query's steps, then the
+      filled table; types from the result, SQLite's `id:1` for repeated names); ALTER TABLE … ADD with a
+      PRIMARY KEY, UNIQUE, CHECK or FOREIGN KEY (named or not), checked against the existing rows with the
+      engines' messages (SQLite 3.54 adds only a CHECK); `ALTER COLUMN … [SET DATA] TYPE … [USING …]` (PostgreSQL:
+      automatic casts number ↔ number and to text, else "cannot be cast automatically") and MySQL's `MODIFY`
+      (replaces the definition), converted values struck through. Constraint names are kept for table
+      constraints (`TableDef.constraintNames`) and appear in later errors; PostgreSQL's generated CHECK names
+      follow its rule (books_price_check / books_check). Corpus entries can be limited to one engine (`only`).
+      Dialect feature `updateFrom`; `alterColumn` note corrected (SQLite adds a CHECK). Fix: SQLite's ALTER
+      TABLE … ADD CHECK no longer leaks an internal result set. Content: insert module's RETURNING
+      step-through on an auto-numbered `wishlist` (DEFAULT in its TryThis), update module's "Values from
+      another table" (UPDATE … FROM / JOIN step-through on `deliveries`, subquery-in-SET panel); the
+      table-after explanation mentions RETURNING. Unlocks the `creating-tables/*` backlog examples (CREATE
+      TABLE … AS, ADD CONSTRAINT step-throughs). Later: ALTER COLUMN SET / DROP DEFAULT and NOT NULL, CREATE
+      TABLE t (a, b) AS …, RETURNING with UPDATE … FROM, names of column-level constraints.
 - [ ] A "step through your query" StepPlayer on mission pages (Phase 3 "Later"; `Mission.svelte`).
 - [ ] Smaller teaching-engine gaps: SQLite's SELECT aliases in WHERE / HAVING and `JOIN` without `ON` as a
       cross join (Phase 4 "Later"); GROUPS frames, RANGE with offsets, named windows, PERCENT_RANK / CUME_DIST
@@ -317,15 +333,15 @@ _(Ideas for second/third examples inside existing modules go here.)_
 - `subqueries/with-ctes`: a CTE used twice (per_customer joined and in a MAX subquery); WITH RECURSIVE
   (needs teaching-engine support).
 - `subqueries/correlated-exists`: the most expensive book per category as its own step-through.
-- `changing-data/insert`: INSERT … VALUES with a `RETURNING` clause (new ids back); inserting a whole order (orders + order_items) step by step.
+- `changing-data/insert`: inserting a whole order (orders + order_items) step by step.
 - `changing-data/upsert`: a counter upsert (`stock = books.stock + excluded.stock`) as its own step-through, with RETURNING; DO UPDATE … WHERE as a step-through (the 'keep' outcome).
-- `changing-data/update`: SET with CASE (`price = CASE WHEN stock = 0 THEN price * 0.8 ELSE price END`); UPDATE … FROM / correlated
-  UPDATE (`SET price = (SELECT …)`) once MySQL/PostgreSQL syntax differences have a feature entry.
+- `changing-data/update`: SET with CASE (`price = CASE WHEN stock = 0 THEN price * 0.8 ELSE price END`); the subquery-in-SET
+  version of the delivery as its own step-through.
 - `changing-data/delete`: deleting duplicates (keep the lowest id); NOT EXISTS version as its own step-through.
 - `creating-tables/create-table`: a table with NUMERIC(p, s) and BOOLEAN columns as a step-through; DROP TABLE as its own step-through; CREATE TABLE … AS SELECT.
 - `creating-tables/constraints`: a refused INSERT shown in the step view (an error step per rule); a CHECK across two columns; UNIQUE with NULLs per dialect.
 - `creating-tables/foreign-keys`: ON DELETE SET NULL as its own step-through (shows the struck-through old reference); a two-level cascade (authors → books → reviews); a composite foreign key.
-- `creating-tables/alter-table`: DROP COLUMN as its own step-through; adding a column and filling it with UPDATE in one script; the copy-the-table workaround for SQLite.
+- `creating-tables/alter-table`: ALTER COLUMN … TYPE / MODIFY as a step-through (values converted, PostgreSQL's USING); ADD CONSTRAINT as a step-through, and one that fails on an existing row; DROP COLUMN as its own step-through; adding a column and filling it with UPDATE in one script; the copy-the-table workaround for SQLite.
 - `modelling/relationships`: a one-to-many diagram with the `categories` → `books` key; a many-to-many with a payload on the junction table (book_tags with `added_on`); a self-referencing many-to-many (friends); a one-to-one step-through with `book_details`.
 - `modelling/redundancy`: the delete anomaly as its own step-through (DELETE FROM sales_flat WHERE order_id = 2); the fix as a step-through of `INSERT … SELECT DISTINCT`; spotting redundancy in `order_items.unit_price` vs `books.price` (a deliberate copy, and why).
 - `modelling/normal-forms`: BCNF with a composite-key example; a repeating column group (`author1, author2`) turned into rows; denormalising on purpose for reporting (a summary table kept in step); the `cities` split done in place with ALTER TABLE.

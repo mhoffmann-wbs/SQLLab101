@@ -3,7 +3,15 @@
 // differently. Where the dialects need different SQL, an entry is a snippet with per-dialect text.
 import type { SqlSnippet } from '../dialects/snippet.ts';
 
-export const corpus: (SqlSnippet | { sql: SqlSnippet; setup: SqlSnippet })[] = [
+/** An entry with a setup script runs after it; `only` limits it to one engine (syntax the other lacks). */
+export type CorpusEntry =
+	SqlSnippet | { sql: SqlSnippet; setup?: SqlSnippet; only?: 'postgres' | 'sqlite' };
+
+export type CorpusCase = Exclude<CorpusEntry, SqlSnippet>;
+export const isCorpusCase = (c: CorpusEntry): c is CorpusCase =>
+	typeof c === 'object' && ('setup' in c || 'only' in c);
+
+export const corpus: CorpusEntry[] = [
 	'SELECT * FROM books',
 	'SELECT title, price FROM books',
 	'SELECT b.title FROM books AS b',
@@ -277,6 +285,46 @@ export const corpus: (SqlSnippet | { sql: SqlSnippet; setup: SqlSnippet })[] = [
 		setup:
 			'CREATE TABLE deliveries (book_id INTEGER, quantity INTEGER); INSERT INTO deliveries VALUES (3, 10), (7, 5), (12, 8)',
 		sql: 'UPDATE books SET stock = stock + d.quantity FROM deliveries d WHERE d.book_id = books.id'
+	},
+	// CREATE TABLE … AS, ADD CONSTRAINT, ALTER COLUMN … TYPE
+	"CREATE TABLE cheap AS SELECT id, title, price * 2 AS double_price, price, 'x' AS tag, 1 + 1 FROM books WHERE price < 15",
+	'CREATE TABLE per_category AS SELECT category_id, COUNT(*) AS n, MIN(price) AS cheapest FROM books GROUP BY category_id',
+	'CREATE TABLE IF NOT EXISTS books AS SELECT 1 AS x',
+	{
+		setup: 'CREATE TABLE cheap AS SELECT id, title, price FROM books WHERE price < 15',
+		sql: "INSERT INTO cheap VALUES (40, 'Copy', 12.345)"
+	},
+	'ALTER TABLE books ADD CHECK (price > 0)',
+	'ALTER TABLE books ADD CONSTRAINT stock_ok CHECK (stock >= 0)',
+	{
+		setup: 'ALTER TABLE books ADD CONSTRAINT price_ok CHECK (price > 0)',
+		sql: 'UPDATE books SET price = 5 WHERE id = 1'
+	},
+	{ sql: 'ALTER TABLE customers ADD UNIQUE (email)', only: 'postgres' },
+	{
+		sql: 'ALTER TABLE order_items ADD CONSTRAINT one_line UNIQUE (order_id, book_id)',
+		only: 'postgres'
+	},
+	{
+		setup: "CREATE TABLE t (a INTEGER, b TEXT); INSERT INTO t VALUES (9, 'x'), (NULL, 'y')",
+		sql: 'ALTER TABLE t ADD CONSTRAINT t_book FOREIGN KEY (a) REFERENCES books (id) ON DELETE CASCADE',
+		only: 'postgres'
+	},
+	{
+		setup: "CREATE TABLE t (a INTEGER, b TEXT); INSERT INTO t VALUES (1, 'x'), (2, 'y')",
+		sql: 'ALTER TABLE t ADD PRIMARY KEY (a)',
+		only: 'postgres'
+	},
+	{ sql: 'ALTER TABLE books ALTER COLUMN price TYPE INTEGER', only: 'postgres' },
+	{ sql: 'ALTER TABLE books ALTER COLUMN stock TYPE TEXT', only: 'postgres' },
+	{ sql: 'ALTER TABLE books ALTER COLUMN price SET DATA TYPE NUMERIC(6, 1)', only: 'postgres' },
+	{ sql: 'ALTER TABLE books ALTER COLUMN stock TYPE BOOLEAN USING stock > 0', only: 'postgres' },
+	{ sql: 'ALTER TABLE books ALTER COLUMN title TYPE VARCHAR(30)', only: 'postgres' },
+	{ sql: 'ALTER TABLE customers ALTER COLUMN joined_on TYPE TEXT', only: 'postgres' },
+	{
+		setup: 'ALTER TABLE books ALTER COLUMN price TYPE INTEGER',
+		sql: "INSERT INTO books (id, title, author_id, price, stock) VALUES (40, 'x', 1, 12.5, 1)",
+		only: 'postgres'
 	},
 	// DEFAULT in VALUES (not in SQLite) and DEFAULT VALUES (not in MySQL)
 	{

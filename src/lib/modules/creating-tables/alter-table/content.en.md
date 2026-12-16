@@ -93,7 +93,7 @@ PostgreSQL can change a column's type. SQLite cannot: its ALTER TABLE can only a
 
 <SqlPanel snippet={changeType} fresh />
 
-In PostgreSQL this succeeds. In SQLite it is a syntax error. The same limit applies to adding a constraint to an existing column. In SQLite you create a new table with the structure you want, copy the rows with `INSERT INTO … SELECT`, and drop the old table.
+In PostgreSQL this succeeds. In SQLite it is a syntax error. Adding a rule to an existing table is limited in the same way: PostgreSQL and MySQL add any constraint with `ALTER TABLE … ADD CONSTRAINT name …`, while SQLite adds only a CHECK, such as `ALTER TABLE books ADD CHECK (stock >= 0)`. For anything else in SQLite you create a new table with the structure you want, copy the rows with `INSERT INTO … SELECT`, and drop the old table.
 
 SQLite also cannot drop a column that carries a rule such as UNIQUE or PRIMARY KEY:
 
@@ -107,4 +107,4 @@ PostgreSQL drops `customers.email` without complaint. SQLite answers `cannot dro
 - **Limits of SQLite:** it cannot add a UNIQUE or PRIMARY KEY column, and it cannot drop a column that has such a rule.
 - **Adding NOT NULL:** a NOT NULL column needs a DEFAULT on a table that has rows. The error message differs between PostgreSQL and SQLite.
 
-**Takeaway:** ALTER TABLE changes a table without losing its rows. ADD COLUMN fills existing rows with NULL or the DEFAULT, so a NOT NULL column needs a DEFAULT. RENAME COLUMN and RENAME TO change names only, but queries with the old name break. DROP COLUMN deletes the data for good. SQLite cannot change a column's type or add constraints.
+**Takeaway:** ALTER TABLE changes a table without losing its rows. ADD COLUMN fills existing rows with NULL or the DEFAULT, so a NOT NULL column needs a DEFAULT. RENAME COLUMN and RENAME TO change names only, but queries with the old name break. DROP COLUMN deletes the data for good. SQLite cannot change a column's type, and of the constraints it can add only a CHECK.

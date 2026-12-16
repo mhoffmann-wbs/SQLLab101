@@ -93,7 +93,7 @@ PostgreSQL kann den Typ einer Spalte ändern. SQLite kann das nicht: Sein ALTER 
 
 <SqlPanel snippet={changeType} fresh />
 
-In PostgreSQL klappt das. In SQLite ist es ein Syntaxfehler. Dieselbe Grenze gilt, wenn du einer vorhandenen Spalte einen Constraint hinzufügen willst. In SQLite legst du eine neue Tabelle mit der gewünschten Struktur an, kopierst die Zeilen mit `INSERT INTO … SELECT` und löschst die alte Tabelle.
+In PostgreSQL klappt das. In SQLite ist es ein Syntaxfehler. Ähnlich begrenzt ist es, einer vorhandenen Tabelle eine Regel hinzuzufügen: PostgreSQL und MySQL fügen jeden Constraint mit `ALTER TABLE … ADD CONSTRAINT name …` hinzu, SQLite nur einen CHECK, etwa `ALTER TABLE books ADD CHECK (stock >= 0)`. Für alles andere legst du in SQLite eine neue Tabelle mit der gewünschten Struktur an, kopierst die Zeilen mit `INSERT INTO … SELECT` und löschst die alte Tabelle.
 
 SQLite kann auch keine Spalte entfernen, die eine Regel wie UNIQUE oder PRIMARY KEY trägt:
 
@@ -107,4 +107,4 @@ PostgreSQL entfernt `customers.email` ohne Einwand. SQLite antwortet `cannot dro
 - **Grenzen von SQLite:** Es kann keine UNIQUE- oder PRIMARY-KEY-Spalte hinzufügen und keine Spalte mit einer solchen Regel entfernen.
 - **NOT NULL hinzufügen:** Eine NOT-NULL-Spalte braucht in einer Tabelle mit Zeilen einen DEFAULT. Die Fehlermeldung unterscheidet sich zwischen PostgreSQL und SQLite.
 
-**Fazit:** ALTER TABLE ändert eine Tabelle, ohne ihre Zeilen zu verlieren. ADD COLUMN füllt vorhandene Zeilen mit NULL oder dem DEFAULT, eine NOT-NULL-Spalte braucht also einen DEFAULT. RENAME COLUMN und RENAME TO ändern nur Namen, aber Abfragen mit dem alten Namen gehen kaputt. DROP COLUMN löscht die Daten endgültig. SQLite kann weder den Typ einer Spalte ändern noch Constraints hinzufügen.
+**Fazit:** ALTER TABLE ändert eine Tabelle, ohne ihre Zeilen zu verlieren. ADD COLUMN füllt vorhandene Zeilen mit NULL oder dem DEFAULT, eine NOT-NULL-Spalte braucht also einen DEFAULT. RENAME COLUMN und RENAME TO ändern nur Namen, aber Abfragen mit dem alten Namen gehen kaputt. DROP COLUMN löscht die Daten endgültig. SQLite kann den Typ einer Spalte nicht ändern und als Constraint nur einen CHECK hinzufügen.

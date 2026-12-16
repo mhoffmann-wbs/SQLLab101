@@ -74,7 +74,9 @@ goals for DML) and the sandbox. All 15 chapters are built; PLAN.md's backlog hol
   - `teach/`: the teaching engine, pure TS. `lexer.ts` → `parser.ts` (`parseStatement`: a query or one
     INSERT/UPDATE/DELETE; AST in `ast.ts`, clause `spans` for highlighting) → `evaluate.ts` → `run.ts`
     (DML in `dml.ts`: FROM/WHERE via `runSelect`, then an insert/update/delete step, constraints checked with
-    each dialect's message; an upsert adds a 'conflict' step, RETURNING a 'returning' step (`run.returned`); DDL in `ddl.ts`: CREATE TABLE becomes a `TableDef`; every run returns `tables`,
+    each dialect's message; UPDATE … FROM / MySQL's UPDATE … JOIN join the other tables after the target, a
+    hidden row-position column leads joined rows back; an upsert adds a 'conflict' step, RETURNING a 'returning' step (`run.returned`); DDL in `ddl.ts`: CREATE TABLE (also `… AS SELECT`) becomes a `TableDef`, ALTER TABLE adds columns and
+    constraints (checked against the existing rows) or changes a type; every run returns `tables`,
     the schema afterwards, and `script.ts`'s `applyScript` chains statements, e.g. a module's `setup`) (`runTeach(sql, { dialect, tables })` →
     one `Step` per clause in
     logical order FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT; each step has an
@@ -100,7 +102,7 @@ goals for DML) and the sandbox. All 15 chapters are built; PLAN.md's backlog hol
   - `compare.ts`: result-set comparison (order-sensitive only when the reference uses ORDER BY; normalises types/NULL).
 - **Invariants:**
   - The teaching engine is never the source of truth. `teach/crosscheck.test.ts` runs `corpus.ts` and every
-    module's `examples.ts` on the teaching engine, PGlite and SQLite; the results must match (order too if the
+    module's `examples.ts` on the teaching engine, PGlite and SQLite (a corpus entry with `only` on one of them); the results must match (order too if the
     query sorts or limits, so an example's ORDER BY must sort completely: add `, id`).
   - `missions/missions.test.ts` plays every mission on both real engines: all goal queries as one script reach every
     goal, each returns rows, and neither the start query nor `SELECT * FROM <table>` reaches all goals.

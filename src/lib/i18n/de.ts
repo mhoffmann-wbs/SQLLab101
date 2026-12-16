@@ -196,6 +196,18 @@ export default {
 		'ON DELETE SET NULL: {k} Zeilen von {table} haben auf die gelöschten Zeilen gezeigt. Sie bleiben, aber ihr Verweis ist jetzt NULL.',
 	'step.explainCreate':
 		'CREATE TABLE legt die neue Tabelle {table} mit {c} Spalten an. Sie hat noch keine Zeilen.',
+	'step.explainCreateAs':
+		'CREATE TABLE … AS speichert das Ergebnis der Abfrage als neue Tabelle {table}: {n} Zeilen, {c} Spalten. Jede Spalte übernimmt Namen und Typ aus der Abfrage; Regeln wie PRIMARY KEY oder NOT NULL werden nicht übernommen.',
+	'step.explainAddConstraint':
+		'ADD gibt der Tabelle {table} eine neue Regel: {rule}. Die Datenbank prüft zuerst jede Zeile, die schon in der Tabelle steht; verletzt eine einzige Zeile die Regel, schlägt die ganze Anweisung fehl. Ab jetzt wird auch jedes INSERT und UPDATE geprüft.',
+	'step.explainAlterType':
+		'Die Spalte {column} bekommt den Typ {type}. Jeder Wert, der schon darin steht, wird in den neuen Typ umgewandelt.',
+	'step.explainModify':
+		'MODIFY ersetzt die ganze Definition von {column}: Typ {type}. Ein NOT NULL oder DEFAULT, das du nicht noch einmal schreibst, ist weg. Jeder Wert, der schon in der Spalte steht, wird umgewandelt.',
+	'step.explainAlterTypeChanged':
+		'{k} Werte sehen nach der Umwandlung anders aus; der alte Wert steht durchgestrichen daneben.',
+	'step.explainAlterTypeChangedOne':
+		'1 Wert sieht nach der Umwandlung anders aus; der alte Wert steht durchgestrichen daneben.',
 	'step.explainCreateBadges':
 		'Unter jedem Spaltennamen siehst du den Typ und die Regeln (Constraints). Die Datenbank prüft diese Regeln für jede Zeile, die du später einfügst oder änderst.',
 	'step.explainCreateExists':

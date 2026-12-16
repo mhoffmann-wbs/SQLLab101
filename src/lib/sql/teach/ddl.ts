@@ -4,17 +4,37 @@
 // type name an affinity. The step shows the table with each column's type and constraints.
 import { scaleOf, type ColumnDef, type TableDef } from '../dataset/types.ts';
 import type { Cell, Dialect } from '../types.ts';
-import type {
-	AlterTableStmt,
-	ColumnSpec,
-	CreateTableStmt,
-	DdlStmt,
-	DropTableStmt,
-	ReferenceSpec
+import {
+	constraintKey,
+	type AlterTableStmt,
+	type ColumnSpec,
+	type CreateTableStmt,
+	type DdlStmt,
+	type DropTableStmt,
+	type Query,
+	type ReferenceSpec,
+	type SelectStmt,
+	type TableConstraint
 } from './ast.ts';
-import { evaluate } from './evaluate.ts';
-import { checkConstraints, columnMissing, syntaxError, tableColumns, tableMissing } from './dml.ts';
-import { fail, type Env, type Step, type StepColumn, type StepTable } from './run.ts';
+import { evaluate, type ColInfo } from './evaluate.ts';
+import {
+	assign,
+	checkConstraints,
+	columnMissing,
+	syntaxError,
+	tableColumns,
+	tableMissing
+} from './dml.ts';
+import {
+	fail,
+	runQuery,
+	runSelect,
+	type Env,
+	type Step,
+	type StepColumn,
+	type StepRow,
+	type StepTable
+} from './run.ts';
 import { TeachError } from './lexer.ts';
 
 export interface DdlResult {
@@ -242,6 +262,7 @@ function create(stmt: CreateTableStmt, env: Env): DdlResult {
 			tables: env.tables
 		};
 	}
+	if (stmt.query) return createAs(stmt, stmt.query, env);
 	const names = stmt.columns.map((c) => c.name);
 	const dup = names.find((n, i) => names.indexOf(n) !== i);
 	if (dup)
@@ -292,6 +313,7 @@ function create(stmt: CreateTableStmt, env: Env): DdlResult {
 		if (fk.onDelete) col.onDelete = fk.onDelete;
 	}
 	if (stmt.checks.length) self.checks = stmt.checks.map((c) => c.text);
+	if (stmt.names) self.constraintNames = stmt.names;
 	if (!self.uniques?.length) delete self.uniques;
 	const view = { columns: definedColumns(self, dialect), rows: [] };
 	return {
@@ -299,6 +321,274 @@ function create(stmt: CreateTableStmt, env: Env): DdlResult {
 		result: { columns: tableColumns(self, dialect), rows: [] },
 		tables: [...env.tables, self]
 	};
+}
+
+/** The type a column of CREATE TABLE … AS gets, as each dialect writes it. */
+function declaredFor(info: ColInfo, dialect: Dialect): string {
+	const names: Record<Dialect, Record<ColInfo['type'], string>> = {
+		postgres: { int: 'INTEGER', text: 'TEXT', decimal: 'NUMERIC', date: 'DATE', bool: 'BOOLEAN' },
+		// SQLite names the affinity (and gives a computed column none; the visualiser can't tell those apart)
+		sqlite: { int: 'INT', text: 'TEXT', decimal: 'NUM', date: 'NUM', bool: 'NUM' },
+		mysql: { int: 'INT', text: 'TEXT', decimal: 'DECIMAL', date: 'DATE', bool: 'TINYINT(1)' }
+	};
+	return names[dialect][info.type];
+}
+
+/**
+ * CREATE TABLE name AS query: the query's steps, then a table with its rows. Columns take their names
+ * and types from the result; no constraint is copied.
+ */
+function createAs(stmt: CreateTableStmt, query: Query, env: Env): DdlResult {
+	const { dialect } = env;
+	const q = runQuery(query, env, { depth: 0, ctes: new Map() });
+	let names = q.result.table.columns.map((c) => c.name);
+	const dup = names.find((n, i) => names.indexOf(n) !== i);
+	if (dup !== undefined) {
+		if (dialect === 'postgres') fail(`column "${dup}" specified more than once`);
+		if (dialect === 'mysql') fail(`Duplicate column name '${dup}'`);
+		// SQLite numbers repeated names: id, id:1
+		const seen = new Map<string, number>();
+		names = names.map((n) => {
+			const k = seen.get(n) ?? 0;
+			seen.set(n, k + 1);
+			return k ? `${n}:${k}` : n;
+		});
+	}
+	const columns: ColumnDef[] = names.map((name, i) => {
+		const info = q.result.info[i];
+		const declared = declaredFor(info, dialect);
+		if (info.type !== 'decimal') return { name, type: info.type, declared };
+		return info.scale === undefined
+			? { name, type: 'decimal', declared, approx: true }
+			: { name, type: 'decimal', declared, scale: info.scale };
+	});
+	const table: TableDef = {
+		name: stmt.table,
+		description: { en: '', de: '' },
+		primaryKey: [],
+		columns,
+		rows: q.result.table.rows.map((r) => r.cells)
+	};
+	const view = { columns: definedColumns(table, dialect), rows: plainRows(table) };
+	return {
+		steps: [
+			...q.steps,
+			{ kind: 'create', span: stmt.spans.create, view, out: view, depth: 0, ddl: stmt }
+		],
+		result: { columns: tableColumns(table, dialect), rows: plainRows(table) },
+		tables: [...env.tables, table]
+	};
+}
+
+/** PostgreSQL's name for a column type, as its errors write it. */
+function pgTypeName(spec: ColumnSpec): string {
+	const names: Record<string, string> = {
+		INTEGER: 'integer',
+		INT: 'integer',
+		SMALLINT: 'smallint',
+		BIGINT: 'bigint',
+		VARCHAR: 'character varying',
+		CHAR: 'character',
+		CHARACTER: 'character',
+		NUMERIC: 'numeric',
+		DECIMAL: 'numeric',
+		REAL: 'real',
+		DOUBLE: 'double precision',
+		FLOAT: 'double precision',
+		BOOLEAN: 'boolean',
+		BOOL: 'boolean'
+	};
+	return names[spec.typeName] ?? spec.typeName.toLowerCase();
+}
+
+/**
+ * Checks the existing rows against a table changed by ALTER TABLE, with the messages the engines use
+ * for that (PostgreSQL: "could not create unique index", "… is violated by some row").
+ */
+function checkExisting(next: TableDef, tables: TableDef[], dialect: Dialect) {
+	try {
+		checkConstraints(
+			next,
+			next.rows,
+			new Set(next.rows.map((_, i) => i)),
+			tables,
+			dialect,
+			'update'
+		);
+	} catch (e) {
+		if (!(e instanceof TeachError)) throw e;
+		const m = e.message;
+		if (dialect === 'postgres') {
+			const dup = /^duplicate key value violates unique constraint "(.+)"$/.exec(m);
+			if (dup) fail(`could not create unique index "${dup[1]}"`);
+			const check = /^new row for relation "(.+)" violates check constraint "(.+)"$/.exec(m);
+			if (check)
+				fail(`check constraint "${check[2]}" of relation "${check[1]}" is violated by some row`);
+			const nul =
+				/^null value in column "(.+)" of relation "(.+)" violates not-null constraint$/.exec(m);
+			if (nul) fail(`column "${nul[1]}" of relation "${nul[2]}" contains null values`);
+		}
+		if (dialect === 'sqlite' && /^CHECK constraint failed/.test(m)) fail('constraint failed');
+		if (dialect === 'mysql') {
+			if (/^Column '.+' cannot be null$/.test(m)) fail('Invalid use of NULL value');
+		}
+		throw e;
+	}
+}
+
+/** ALTER TABLE … ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE | CHECK | FOREIGN KEY. */
+function addConstraint(
+	table: TableDef,
+	c: TableConstraint,
+	name: string | undefined,
+	env: Env
+): { next: TableDef; columns: string[] } {
+	const { dialect } = env;
+	// SQLite (3.54) can add a CHECK, nothing else.
+	if (dialect === 'sqlite' && c.kind !== 'check')
+		syntaxError(
+			c.kind === 'primaryKey' ? 'PRIMARY' : c.kind === 'unique' ? 'UNIQUE' : 'FOREIGN',
+			dialect
+		);
+	const cols = c.kind === 'check' ? [] : c.columns;
+	const unknown = cols.find((k) => !table.columns.some((x) => x.name === k));
+	if (unknown)
+		fail(
+			dialect === 'postgres'
+				? c.kind === 'foreignKey'
+					? `column "${unknown}" referenced in foreign key constraint does not exist`
+					: `column "${unknown}" named in key does not exist`
+				: `Key column '${unknown}' doesn't exist in table`
+		);
+	const next: TableDef = { ...table, columns: table.columns.map((x) => ({ ...x })) };
+	const col = (n: string) => next.columns.find((x) => x.name === n)!;
+	if (name) next.constraintNames = { ...table.constraintNames, [constraintKey(c)]: name };
+	switch (c.kind) {
+		case 'primaryKey':
+			if (table.primaryKey.length)
+				fail(
+					dialect === 'postgres'
+						? `multiple primary keys for table "${table.name}" are not allowed`
+						: 'Multiple primary key defined'
+				);
+			next.primaryKey = c.columns;
+			for (const k of c.columns) col(k).notNull = true;
+			break;
+		case 'unique':
+			if (c.columns.length === 1) col(c.columns[0]).unique = true;
+			else next.uniques = [...(table.uniques ?? []), c.columns];
+			break;
+		case 'check':
+			next.checks = [...(table.checks ?? []), c.text];
+			break;
+		case 'foreignKey': {
+			const fk = col(c.columns[0]);
+			fk.references = reference(c.ref, env, table);
+			if (c.ref.onDelete) fk.onDelete = c.ref.onDelete;
+			break;
+		}
+	}
+	return { next, columns: c.kind === 'check' ? [] : c.columns };
+}
+
+/** ALTER COLUMN … TYPE (PostgreSQL) / MODIFY (MySQL): the new column and every value converted. */
+function alterType(
+	table: TableDef,
+	action: Extract<AlterTableStmt['action'], { kind: 'alterType' }>,
+	env: Env
+): { next: TableDef; view: StepTable } {
+	const { dialect } = env;
+	if (dialect === 'sqlite')
+		syntaxError(action.style === 'modify' ? 'MODIFY' : action.setData ? 'DATA' : 'TYPE', dialect);
+	if (action.style === 'modify' && dialect !== 'mysql') syntaxError('MODIFY', dialect);
+	if (action.style === 'alter' && dialect === 'mysql')
+		syntaxError(env.sql.slice(action.typeSpan.start).trim().replace(/;$/, ''), dialect);
+	const ci = table.columns.findIndex((c) => c.name === action.column);
+	if (ci < 0)
+		fail(
+			dialect === 'postgres'
+				? `column "${action.column}" of relation "${table.name}" does not exist`
+				: `Unknown column '${action.column}' in '${table.name}'`
+		);
+	const old = table.columns[ci];
+	const pk = table.primaryKey.includes(old.name);
+	let col: ColumnDef;
+	if (action.style === 'alter') {
+		// PostgreSQL keeps the column's constraints and default, only the type changes.
+		const { notNull, unique, references, onDelete, check, default: dflt } = old;
+		col = { name: old.name, ...columnType(action.spec, dialect) };
+		Object.assign(
+			col,
+			Object.fromEntries(
+				Object.entries({ notNull, unique, references, onDelete, check, default: dflt }).filter(
+					([, v]) => v !== undefined
+				)
+			)
+		);
+		// Without USING, only number ↔ number and anything → text convert automatically.
+		const numeric = (t: string) => t === 'int' || t === 'decimal';
+		const automatic =
+			old.type === col.type || col.type === 'text' || (numeric(old.type) && numeric(col.type));
+		if (!action.using && !automatic)
+			fail(`column "${old.name}" cannot be cast automatically to type ${pgTypeName(action.spec)}`);
+	} else {
+		// MySQL's MODIFY replaces the whole definition; keys and foreign keys stay.
+		if (action.spec.primaryKey && !pk)
+			fail("The visualiser can't show MODIFY … PRIMARY KEY yet", 'unsupported');
+		col = columnDef(action.spec, env, table, pk);
+		if (old.unique) col.unique = true;
+		if (old.references) {
+			col.references = old.references;
+			if (old.onDelete) col.onDelete = old.onDelete;
+		}
+		if (pk) col.notNull = true;
+	}
+	// The values to convert: the old ones, or USING's expression per row.
+	let values = table.rows.map((r) => r[ci]);
+	let infos: ColInfo[] = table.rows.map(() => ({ type: old.type, scale: scaleOf(old) }));
+	if (action.using) {
+		const sel: SelectStmt = {
+			distinct: false,
+			items: [{ kind: 'expr', expr: action.using, span: action.typeSpan }],
+			from: { table: table.name },
+			joins: [],
+			groupBy: [],
+			groupSpans: [],
+			orderBy: [],
+			spans: {}
+		};
+		const r = runSelect(sel, { ...env, cache: new Map() }, { depth: 0, ctes: new Map() });
+		values = r.result.table.rows.map((x) => x.cells[0]);
+		infos = values.map(() => r.result.info[0]);
+	}
+	const rows = table.rows.map((r, i) => {
+		const cells = [...r];
+		try {
+			cells[ci] = assign(values[i], infos[i], col, table.name, dialect, i + 1);
+		} catch (e) {
+			// MySQL reports a value that no longer fits as truncated, not as too long
+			if (e instanceof TeachError && dialect === 'mysql' && e.message.startsWith('Data too long'))
+				fail(e.message.replace('Data too long', 'Data truncated'));
+			throw e;
+		}
+		return cells;
+	});
+	const next: TableDef = {
+		...table,
+		columns: table.columns.map((c, i) => (i === ci ? col : c)),
+		rows
+	};
+	checkExisting(next, env.tables, dialect);
+	const view: StepTable = {
+		columns: definedColumns(next, dialect, [col.name]),
+		rows: rows.map((cells, id): StepRow => {
+			const before = table.rows[id];
+			return String(before[ci]) === String(cells[ci]) && typeof before[ci] === typeof cells[ci]
+				? { id, cells }
+				: { id, cells, state: 'changed', before };
+		})
+	};
+	return { next, view };
 }
 
 function drop(stmt: DropTableStmt, env: Env): DdlResult {
@@ -554,6 +844,20 @@ function alter(stmt: AlterTableStmt, env: Env): DdlResult {
 						}
 			);
 			return step({ columns: tableColumns(next, dialect), rows: plainRows(next) }, next, tables);
+		}
+		case 'addConstraint': {
+			const { next, columns } = addConstraint(table, action.constraint, action.name, env);
+			const tables = replace(next);
+			checkExisting(next, tables, dialect);
+			return step(
+				{ columns: definedColumns(next, dialect, columns), rows: plainRows(next) },
+				next,
+				tables
+			);
+		}
+		case 'alterType': {
+			const { next, view } = alterType(table, action, env);
+			return step(view, next, replace(next));
 		}
 	}
 }

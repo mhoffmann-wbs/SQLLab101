@@ -16,9 +16,11 @@ export async function createSqliteEngine(init: () => Promise<SqlJsStatic>): Prom
 		const stmt = db.prepare(sql);
 		try {
 			const command = commandOf(sql);
-			const names = stmt.getColumnNames();
 			const rows: Cell[][] = [];
 			while (stmt.step()) rows.push(stmt.get() as Cell[]);
+			// ALTER TABLE … ADD CHECK checks the old rows with an internal query (a column
+			// `sqlite_fail(…)`, no rows when they pass): not a result.
+			const names = command === 'ALTER' ? [] : stmt.getColumnNames();
 			return {
 				command,
 				columns: names.map((name, i) => ({ name, kind: kindFromValues(rows.map((r) => r[i])) })),
