@@ -74,7 +74,7 @@ goals for DML) and the sandbox. All 15 chapters are built; PLAN.md's backlog hol
   - `teach/`: the teaching engine, pure TS. `lexer.ts` → `parser.ts` (`parseStatement`: a query or one
     INSERT/UPDATE/DELETE; AST in `ast.ts`, clause `spans` for highlighting) → `evaluate.ts` → `run.ts`
     (DML in `dml.ts`: FROM/WHERE via `runSelect`, then an insert/update/delete step, constraints checked with
-    each dialect's message; DDL in `ddl.ts`: CREATE TABLE becomes a `TableDef`; every run returns `tables`,
+    each dialect's message; an upsert adds a 'conflict' step, RETURNING a 'returning' step (`run.returned`); DDL in `ddl.ts`: CREATE TABLE becomes a `TableDef`; every run returns `tables`,
     the schema afterwards, and `script.ts`'s `applyScript` chains statements, e.g. a module's `setup`) (`runTeach(sql, { dialect, tables })` →
     one `Step` per clause in
     logical order FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT; each step has an

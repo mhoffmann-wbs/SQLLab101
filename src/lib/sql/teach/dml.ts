@@ -2,16 +2,20 @@
 // machinery (a SELECT * … WHERE … over the target table, so subqueries, verdicts and errors work as
 // in a query), then one more step shows the table after the change. The new values are stored as the
 // column's type says, and the table's constraints (NOT NULL, primary key, UNIQUE, CHECK, foreign keys
-// with ON DELETE CASCADE / SET NULL) are checked with each dialect's error message.
+// with ON DELETE CASCADE / SET NULL) are checked with each dialect's error message. An INSERT with
+// ON CONFLICT / ON DUPLICATE KEY (an upsert) gets a 'conflict' step that decides per new row; RETURNING
+// is one more step, a SELECT over the rows the statement inserted, changed or deleted.
 import { scaleOf, type ColumnDef, type TableDef } from '../dataset/types.ts';
 import type { Cell, Dialect } from '../types.ts';
 import {
 	aggregatesIn,
 	windowsIn,
+	columnsIn,
 	type DeleteStmt,
 	type DmlStmt,
 	type Expr,
 	type InsertStmt,
+	type OnConflict,
 	type SelectStmt,
 	type Span,
 	type TableRef,
@@ -26,6 +30,7 @@ import {
 	runQuery,
 	runSelect,
 	type Env,
+	type Scope,
 	type Step,
 	type StepColumn,
 	type StepRow,
@@ -40,7 +45,18 @@ export interface DmlResult {
 	affected: number;
 	/** Every table after the change (ON DELETE CASCADE / SET NULL change other tables too). */
 	tables: TableDef[];
+	/** RETURNING: the rows handed back. */
+	returned?: StepTable;
 }
+
+export const syntaxError = (word: string, dialect: Dialect): never =>
+	fail(
+		dialect === 'postgres'
+			? `syntax error at or near "${word}"`
+			: dialect === 'sqlite'
+				? `near "${word}": syntax error`
+				: `You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near '${word}'`
+	);
 
 export const tableMissing = (name: string, dialect: Dialect): string =>
 	dialect === 'postgres'
@@ -225,6 +241,24 @@ function checkRow(text: string, table: TableDef, row: Cell[], dialect: Dialect):
 	);
 }
 
+/** The primary key and the UNIQUE keys of a table, with each dialect's constraint name. */
+function keysOf(table: TableDef): { cols: string[]; pg: string; mysql: string }[] {
+	const name = table.name;
+	return [
+		...(table.primaryKey.length
+			? [{ cols: table.primaryKey, pg: `${name}_pkey`, mysql: 'PRIMARY' }]
+			: []),
+		...table.columns
+			.filter((c) => c.unique)
+			.map((c) => ({ cols: [c.name], pg: `${name}_${c.name}_key`, mysql: c.name })),
+		...(table.uniques ?? []).map((cols) => ({
+			cols,
+			pg: `${name}_${cols.join('_')}_key`,
+			mysql: cols[0]
+		}))
+	];
+}
+
 /** The first constraint the new state breaks, as each dialect reports it. */
 export function checkConstraints(
 	table: TableDef,
@@ -250,20 +284,7 @@ export function checkConstraints(
 		}
 	}
 	// primary key and UNIQUE
-	const keys: { cols: string[]; pg: string; mysql: string }[] = [
-		...(table.primaryKey.length
-			? [{ cols: table.primaryKey, pg: `${name}_pkey`, mysql: 'PRIMARY' }]
-			: []),
-		...table.columns
-			.filter((c) => c.unique)
-			.map((c) => ({ cols: [c.name], pg: `${name}_${c.name}_key`, mysql: c.name })),
-		...(table.uniques ?? []).map((cols) => ({
-			cols,
-			pg: `${name}_${cols.join('_')}_key`,
-			mysql: cols[0]
-		}))
-	];
-	for (const key of keys) {
+	for (const key of keysOf(table)) {
 		const at = key.cols.map(idx);
 		const seen = new Map<string, number>();
 		for (const [i, r] of rows.entries()) {
@@ -368,7 +389,8 @@ function finder(
 	};
 }
 
-function noAggregates(exprs: Expr[], dialect: Dialect, what: 'UPDATE') {
+function noAggregates(exprs: Expr[], env: Env, what: 'UPDATE' | 'RETURNING') {
+	const { dialect } = env;
 	for (const e of exprs) {
 		const agg = aggregatesIn(e)[0];
 		if (agg) {
@@ -376,7 +398,7 @@ function noAggregates(exprs: Expr[], dialect: Dialect, what: 'UPDATE') {
 				dialect === 'postgres'
 					? `aggregate functions are not allowed in ${what}`
 					: dialect === 'sqlite'
-						? `misuse of aggregate function ${agg.name}()`
+						? `misuse of aggregate function ${env.sql.slice(agg.span.start).match(/^\w+/)?.[0] ?? agg.name}()`
 						: 'Invalid use of group function'
 			);
 		}
@@ -399,6 +421,99 @@ function finderSteps(steps: Step[], kind: DmlStmt['kind']): Step[] {
 		.map((s) => (s.depth === 0 ? { ...s, dml: kind } : s));
 }
 
+/** Names of the temporary one-table relations RETURNING and DO UPDATE SET are evaluated over. */
+const RETURNED = '\u0000returned';
+const CONFLICTING = '\u0000conflicting';
+
+/** A SELECT of `items` (and an optional WHERE) over a stand-in table with the given rows. */
+function overRows(
+	items: SelectStmt['items'],
+	where: Expr | undefined,
+	table: TableDef,
+	rows: Cell[][],
+	alias: string,
+	stand: string,
+	env: Env,
+	base: TableDef[],
+	outer?: Scope['outer']
+) {
+	const sel: SelectStmt = {
+		distinct: false,
+		items,
+		from: { table: stand, alias },
+		joins: [],
+		where,
+		groupBy: [],
+		groupSpans: [],
+		orderBy: [],
+		spans: {}
+	};
+	return runSelect(
+		sel,
+		{ ...env, tables: [...base, { ...table, name: stand, rows }], cache: new Map() },
+		{ depth: 0, ctes: new Map(), outer }
+	);
+}
+
+/**
+ * RETURNING: its items over the rows the statement inserted or changed (new values) or deleted (old
+ * values). Subqueries in it see the tables before the statement in PostgreSQL, after it in SQLite.
+ */
+function returningStep(
+	stmt: DmlStmt,
+	table: TableDef,
+	rows: Cell[][],
+	before: TableDef[],
+	after: TableDef[],
+	env: Env
+): { step: Step; returned: StepTable } | undefined {
+	const r = stmt.returning;
+	if (!r) return undefined;
+	const { dialect } = env;
+	noAggregates(
+		r.items.flatMap((i) => (i.kind === 'expr' ? [i.expr] : [])),
+		env,
+		'RETURNING'
+	);
+	const alias =
+		stmt.kind === 'insert' ? (stmt.alias ?? table.name) : (stmt.table.alias ?? table.name);
+	const res = overRows(
+		r.items,
+		undefined,
+		table,
+		rows,
+		alias,
+		RETURNED,
+		env,
+		dialect === 'sqlite' ? after : before
+	);
+	const returned = res.result.table;
+	return {
+		step: {
+			kind: 'returning',
+			span: r.span,
+			view: returned,
+			out: returned,
+			depth: 0,
+			dml: stmt.kind,
+			affected: returned.rows.length
+		},
+		returned
+	};
+}
+
+/** Adds the RETURNING step (if any) to a result. */
+function withReturning(
+	res: DmlResult,
+	stmt: DmlStmt,
+	table: TableDef,
+	rows: Cell[][],
+	env: Env
+): DmlResult {
+	const r = returningStep(stmt, table, rows, env.tables, res.tables, env);
+	return r ? { ...res, steps: [...res.steps, r.step], returned: r.returned } : res;
+}
+
 function update(stmt: UpdateStmt, env: Env): DmlResult {
 	const { dialect } = env;
 	const table = targetTable(stmt.table, env);
@@ -419,7 +534,7 @@ function update(stmt: UpdateStmt, env: Env): DmlResult {
 	});
 	noAggregates(
 		stmt.sets.map((s) => s.expr),
-		dialect,
+		env,
 		'UPDATE'
 	);
 	const sel = finder(
@@ -465,7 +580,7 @@ function update(stmt: UpdateStmt, env: Env): DmlResult {
 		columns: tableColumns(table, dialect),
 		rows: rows.map((cells, id) => ({ id, cells }))
 	};
-	return {
+	const res: DmlResult = {
 		steps: [
 			...finderSteps(found.steps, 'update'),
 			{
@@ -483,6 +598,13 @@ function update(stmt: UpdateStmt, env: Env): DmlResult {
 		affected: changed.size,
 		tables: env.tables.map((t) => (t === table ? { ...t, rows } : t))
 	};
+	return withReturning(
+		res,
+		stmt,
+		table,
+		found.result.table.rows.map((r) => rows[r.id]),
+		env
+	);
 }
 
 /**
@@ -631,12 +753,65 @@ function del(stmt: DeleteStmt, env: Env): DmlResult {
 			cascade: { table: t.name, deleted: g?.size ?? 0, nulled: n?.size ?? 0 }
 		});
 	}
-	return { steps, result, affected: found.result.table.rows.length, tables: after };
+	return withReturning(
+		{ steps, result, affected: found.result.table.rows.length, tables: after },
+		stmt,
+		table,
+		found.result.table.rows.map((r) => table.rows[r.id]),
+		env
+	);
+}
+
+/** How an upsert's key is shown: id = 3, (a, b) = (1, 'x'). */
+function keyText(cols: string[], vals: Cell[]): string {
+	const v = vals.map((x) => (typeof x === 'string' ? `'${x}'` : String(x)));
+	return cols.length === 1 ? `${cols[0]} = ${v[0]}` : `(${cols.join(', ')}) = (${v.join(', ')})`;
+}
+
+/** The keys an upsert checks: the one ON CONFLICT (…) names, or every key. */
+function conflictKeys(c: OnConflict, table: TableDef, dialect: Dialect): string[][] {
+	const keys = keysOf(table).map((k) => k.cols);
+	if (!c.target.length) {
+		if (c.action === 'update' && dialect === 'postgres')
+			fail('ON CONFLICT DO UPDATE requires inference specification or constraint name');
+		return keys;
+	}
+	for (const col of c.target) {
+		if (!table.columns.some((x) => x.name === col))
+			fail(dialect === 'postgres' ? `column "${col}" does not exist` : `no such column: ${col}`);
+	}
+	const key = keys.find(
+		(k) => k.length === new Set(c.target).size && k.every((x) => c.target.includes(x))
+	);
+	return key
+		? [key]
+		: fail(
+				dialect === 'postgres'
+					? 'there is no unique or exclusion constraint matching the ON CONFLICT specification'
+					: 'ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint'
+			);
+}
+
+/** What an upsert did with one new row. */
+export interface UpsertOutcome {
+	/** insert: the key was free; update / skip: it was taken; keep: taken, but DO UPDATE … WHERE was not TRUE. */
+	action: 'insert' | 'update' | 'skip' | 'keep';
+	/** The taken key, e.g. id = 3. */
+	key?: string;
 }
 
 function insert(stmt: InsertStmt, env: Env): DmlResult {
 	const { dialect } = env;
 	const table = targetTable(stmt.table, env);
+	const c = stmt.conflict;
+	if (dialect === 'mysql' && stmt.alias) syntaxError(`AS ${stmt.alias}`, dialect);
+	if (dialect !== 'mysql' && stmt.rowAlias) syntaxError('AS', dialect);
+	if (c?.style === 'duplicateKey' && dialect !== 'mysql') syntaxError('DUPLICATE', dialect);
+	// INSERT IGNORE skips rows whose key is taken. (MySQL also turns other errors into warnings;
+	// the visualiser still reports those as errors.)
+	if (c?.style === 'ignore' && dialect !== 'mysql') syntaxError('IGNORE', dialect);
+	if (c?.style === 'conflict' && dialect === 'mysql')
+		syntaxError(env.sql.slice(c.span.start, c.span.end).trim(), dialect);
 	const names = stmt.columns.length ? stmt.columns : table.columns.map((c) => c.name);
 	const targets = names.map((n) => {
 		const ci = table.columns.findIndex((c) => c.name === n);
@@ -701,6 +876,57 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 		}
 	}
 
+	// ON CONFLICT / ON DUPLICATE KEY: which keys, and what DO UPDATE SET writes.
+	const keys = c ? conflictKeys(c, table, dialect) : [];
+	const setTargets = (c?.sets ?? []).map((s) => {
+		const ci = table.columns.findIndex((x) => x.name === s.column);
+		return ci >= 0
+			? ci
+			: fail(
+					dialect === 'sqlite'
+						? `no such column: ${s.column}`
+						: columnMissing(table.name, s.column, dialect)
+				);
+	});
+	if (c?.action === 'update') {
+		const exprs = [...c.sets.map((s) => s.expr), ...(c.where ? [c.where] : [])];
+		noAggregates(exprs, env, 'UPDATE');
+		// PostgreSQL: a bare column could be the table's or excluded's (SQLite and MySQL take the table's).
+		if (dialect === 'postgres') {
+			const bare = exprs
+				.flatMap(columnsIn)
+				.find((x) => x.table === undefined && table.columns.some((col) => col.name === x.name));
+			if (bare) fail(`column reference "${bare.name}" is ambiguous`);
+		}
+	}
+	const excludedName = c?.style === 'duplicateKey' ? stmt.rowAlias : 'excluded';
+	/** DO UPDATE SET over the existing row (with the new row as `excluded`); undefined if WHERE isn't TRUE. */
+	function conflictUpdate(existing: Cell[], excluded: Cell[], n: number): Cell[] | undefined {
+		const r = overRows(
+			c!.sets.map((s, i) => ({ kind: 'expr', expr: s.expr, alias: `set_${i}`, span: s.span })),
+			c!.where,
+			table,
+			[existing],
+			stmt.alias ?? table.name,
+			CONFLICTING,
+			env,
+			env.tables,
+			(t, name) => {
+				if (t === undefined || t !== excludedName) return undefined;
+				const col = table.columns.find((x) => x.name === name);
+				if (!col) return undefined;
+				return { value: excluded[table.columns.indexOf(col)], type: col.type, scale: scaleOf(col) };
+			}
+		);
+		const row = r.result.table.rows[0];
+		if (!row) return undefined;
+		const after = [...existing];
+		setTargets.forEach((ci, i) => {
+			after[ci] = assign(row.cells[i], r.result.info[i], table.columns[ci], table.name, dialect, n);
+		});
+		return after;
+	}
+
 	// Auto-numbered columns: PostgreSQL counts with its own sequence, the others take max + 1.
 	const autos = autoColumns(table, dialect);
 	const counters = new Map(
@@ -711,48 +937,113 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 				: Math.max(0, ...table.rows.map((r) => Number(r[ci]) || 0)) + 1
 		])
 	);
-	const added = source.map((s, n) => {
+	const first = table.rows.length;
+	const all = table.rows.map((r) => [...r]);
+	/** The new rows as the table would store them (an upsert may not insert all of them). */
+	const proposed: Cell[][] = [];
+	const outcomes: UpsertOutcome[] = [];
+	/** Position in `all` → the row's id in the steps (an inserted row keeps its id from VALUES). */
+	const insertedIds = new Map<number, number>();
+	/** Rows an upsert updated: their values before. */
+	const before = new Map<number, Cell[]>();
+	const touched = new Set<number>();
+	/** For RETURNING: every row inserted or updated, with its values at that moment. */
+	const processed: Cell[][] = [];
+	let updated = 0;
+	let mysqlCount = 0;
+	for (const [n, s] of source.entries()) {
 		const given = new Set<number>();
-		const cells: Cell[] = table.columns.map((c) => c.default ?? null);
+		const cells: Cell[] = table.columns.map((col) => col.default ?? null);
 		targets.forEach((ci, j) => {
 			if (j >= s.cells.length) return;
 			given.add(ci);
 			cells[ci] = assign(s.cells[j], s.info[j], table.columns[ci], table.name, dialect, n + 1);
 		});
+		// PostgreSQL's sequence moves on for every new row; elsewhere only an inserted row counts.
+		const bumps: number[] = [];
 		for (const ci of autos) {
 			const col = table.columns[ci];
 			if (given.has(ci) && dialect === 'postgres' && col.always)
 				fail(`cannot insert a non-DEFAULT value into column "${col.name}"`);
 			const fill = !given.has(ci) || (cells[ci] === null && dialect !== 'postgres');
 			if (fill) cells[ci] = counters.get(ci)!;
-			if (fill || dialect !== 'postgres')
-				counters.set(ci, Math.max(counters.get(ci)!, Number(cells[ci]) + 1));
+			if (dialect !== 'postgres') bumps.push(ci);
+			else if (fill) counters.set(ci, counters.get(ci)! + 1);
 		}
-		return cells;
-	});
-	const all = [...table.rows, ...added];
-	const first = table.rows.length;
-	checkConstraints(
-		table,
-		all,
-		new Set(added.map((_, i) => first + i)),
-		env.tables,
-		dialect,
-		'insert'
-	);
+		proposed.push(cells);
+		// Is one of the keys already taken (by an old row or one this statement added)?
+		let hit: { row: number; key: string } | undefined;
+		for (const key of keys) {
+			const at = key.map((k) => table.columns.findIndex((x) => x.name === k));
+			const vals = at.map((a) => cells[a]);
+			if (vals.some((v) => v === null)) continue;
+			const k = groupKey(vals, dialect);
+			const row = all.findIndex(
+				(r) =>
+					groupKey(
+						at.map((a) => r[a]),
+						dialect
+					) === k
+			);
+			if (row >= 0) {
+				hit = { row, key: keyText(key, vals) };
+				break;
+			}
+		}
+		if (!hit) {
+			for (const ci of bumps) counters.set(ci, Math.max(counters.get(ci)!, Number(cells[ci]) + 1));
+			all.push(cells);
+			insertedIds.set(all.length - 1, first + n);
+			touched.add(all.length - 1);
+			processed.push(cells);
+			outcomes.push({ action: 'insert' });
+			mysqlCount += 1;
+			continue;
+		}
+		if (c!.action === 'nothing') {
+			outcomes.push({ action: 'skip', key: hit.key });
+			continue;
+		}
+		if (dialect === 'postgres' && touched.has(hit.row))
+			fail('ON CONFLICT DO UPDATE command cannot affect row a second time');
+		const next = conflictUpdate(all[hit.row], cells, n + 1);
+		if (!next) {
+			outcomes.push({ action: 'keep', key: hit.key });
+			continue;
+		}
+		if (hit.row < first && !before.has(hit.row)) before.set(hit.row, all[hit.row]);
+		if (groupKey(next, 'postgres') !== groupKey(all[hit.row], 'postgres')) mysqlCount += 2;
+		all[hit.row] = next;
+		touched.add(hit.row);
+		processed.push(next);
+		outcomes.push({ action: 'update', key: hit.key });
+		updated++;
+	}
+	const inserted = insertedIds.size;
+	checkConstraints(table, all, touched, env.tables, dialect, updated ? 'update' : 'insert');
 	const after: TableDef = {
 		...table,
 		rows: all,
-		columns: table.columns.map((c, ci) =>
-			counters.has(ci) && dialect === 'postgres' ? { ...c, nextValue: counters.get(ci) } : c
+		columns: table.columns.map((col, ci) =>
+			counters.has(ci) && dialect === 'postgres' ? { ...col, nextValue: counters.get(ci) } : col
 		)
 	};
 
+	const upsert: Step['upsert'] = c && {
+		style: c.style,
+		action: c.action,
+		target: c.target,
+		inserted,
+		updated,
+		skipped: outcomes.length - inserted - updated,
+		mysql: mysqlCount
+	};
+	const idOf = (i: number) => insertedIds.get(i) ?? i;
 	const columns = tableColumns(table, dialect, names);
-	const newRows: StepRow[] = added.map((cells, i) => ({ id: first + i, cells }));
+	const newRows: StepRow[] = proposed.map((cells, n) => ({ id: first + n, cells }));
 	const result: StepTable = {
 		columns: tableColumns(table, dialect),
-		rows: all.map((cells, id) => ({ id, cells }))
+		rows: all.map((cells, i) => ({ id: idOf(i), cells }))
 	};
 	if (stmt.values) {
 		steps.push({
@@ -764,30 +1055,65 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 			dml: 'insert'
 		});
 	}
+	if (c) {
+		const used = new Set(keys.flat());
+		const keyColumns = tableColumns(table, dialect).map((col) =>
+			used.has(col.name) ? { ...col, used: true } : col
+		);
+		const rows: StepRow[] = newRows.map((r, n) => ({
+			...r,
+			upsert: outcomes[n],
+			state: outcomes[n].action === 'skip' || outcomes[n].action === 'keep' ? 'dropped' : undefined
+		}));
+		steps.push({
+			kind: 'conflict',
+			span: c.span,
+			view: { columns: keyColumns, rows },
+			out: { columns, rows: newRows.filter((_, n) => outcomes[n].action !== 'skip') },
+			depth: 0,
+			dml: 'insert',
+			upsert
+		});
+	}
+	const setNames = c?.sets.map((s) => s.column) ?? [];
 	steps.push({
 		kind: 'insert',
 		span: stmt.spans.insert,
 		view: {
-			columns: tableColumns(table, dialect),
-			rows: [
-				...table.rows.map((cells, id) => ({ id, cells })),
-				...newRows.map((r) => ({ ...r, state: 'added' as const }))
-			]
+			columns: tableColumns(table, dialect, setNames),
+			rows: all.map((cells, i) =>
+				insertedIds.has(i)
+					? { id: idOf(i), cells, state: 'added' as const }
+					: before.has(i)
+						? { id: i, cells, state: 'changed' as const, before: before.get(i) }
+						: { id: i, cells }
+			)
 		},
 		out: result,
 		depth: 0,
 		dml: 'insert',
-		affected: added.length
+		affected: inserted + updated,
+		upsert
 	});
-	return {
-		steps,
-		result,
-		affected: added.length,
-		tables: env.tables.map((t) => (t === table ? after : t))
-	};
+	return withReturning(
+		{
+			steps,
+			result,
+			affected: inserted + updated,
+			tables: env.tables.map((t) => (t === table ? after : t))
+		},
+		stmt,
+		table,
+		processed,
+		env
+	);
 }
 
 export function runDml(stmt: DmlStmt, env: Env): DmlResult {
+	// MySQL has no RETURNING: it refuses the statement before running it.
+	const r = stmt.returning;
+	if (r && env.dialect === 'mysql')
+		syntaxError(env.sql.slice(r.span.start, r.span.end).trim(), env.dialect);
 	if (stmt.kind !== 'insert' && stmt.bareAlias && env.dialect === 'sqlite')
 		fail(`near "${stmt.table.alias}": syntax error`);
 	if (stmt.kind === 'insert') return insert(stmt, env);

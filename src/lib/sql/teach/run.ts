@@ -19,6 +19,7 @@ import {
 	type CastType,
 	type FrameBound,
 	type Expr,
+	type OnConflict,
 	type OrderItem,
 	type DdlStmt,
 	type DmlStmt,
@@ -49,7 +50,7 @@ import {
 } from './evaluate.ts';
 import { TeachError } from './lexer.ts';
 import { runDdl } from './ddl.ts';
-import { runDml } from './dml.ts';
+import { runDml, type UpsertOutcome } from './dml.ts';
 import { parseStatement } from './parser.ts';
 
 export interface StepColumn {
@@ -100,6 +101,8 @@ export interface StepRow {
 	before?: Cell[];
 	/** DELETE: removed by ON DELETE CASCADE, not by the WHERE. */
 	cascaded?: boolean;
+	/** ON CONFLICT / ON DUPLICATE KEY: what happens to this new row. */
+	upsert?: UpsertOutcome;
 }
 
 export interface StepTable {
@@ -121,10 +124,12 @@ export type StepKind =
 	| 'setop'
 	| 'window'
 	| 'values'
+	| 'conflict'
 	| 'insert'
 	| 'update'
 	| 'delete'
 	| 'cascade'
+	| 'returning'
 	| 'create'
 	| 'alter'
 	| 'drop';
@@ -172,6 +177,17 @@ export interface Step {
 	affected?: number;
 	/** 'update': rows the WHERE found whose values stay the same (MySQL doesn't count them). */
 	unchanged?: number;
+	/** 'conflict' and the 'insert' of an upsert: the clause, and what it did with the new rows. */
+	upsert?: {
+		style: OnConflict['style'];
+		action: OnConflict['action'];
+		target: string[];
+		inserted: number;
+		updated: number;
+		skipped: number;
+		/** The count MySQL reports: 1 per inserted row, 2 per row whose values changed. */
+		mysql: number;
+	};
 	/** 'cascade': the other table, and how many of its rows ON DELETE removed or set to NULL. */
 	cascade?: { table: string; deleted: number; nulled: number };
 	/** CREATE / ALTER / DROP TABLE. */
@@ -187,6 +203,8 @@ export interface TeachRun {
 	result: StepTable;
 	/** INSERT / UPDATE / DELETE: rows inserted, changed or deleted. */
 	affected?: number;
+	/** RETURNING: the rows the statement hands back. */
+	returned?: StepTable;
 	/** Every table after the statement (the input for the next statement of a script). */
 	tables: TableDef[];
 }

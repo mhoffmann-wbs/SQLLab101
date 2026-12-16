@@ -1,6 +1,8 @@
 <script>
+	import StepPlayer from '#lib/viz/StepPlayer.svelte';
 	import SqlPanel from '#lib/editor/SqlPanel.svelte';
 	import TryThis from '#lib/ui/TryThis.svelte';
+	import examples from './examples.ts';
 	const plain = String.raw`INSERT INTO books (id, title, author_id, stock)
 VALUES (17, 'Tide Tables', 1, 5),
        (3, 'A Map of Tea', 3, 20)`;
@@ -52,6 +54,13 @@ Mit **ON CONFLICT (id)** sagst du, welcher Schlüssel kollidieren kann, und mit 
 mit der alten Zeile passieren soll. Im SET-Teil ist `excluded` die Zeile, die du einfügen wolltest, also ist
 `excluded.stock` die 20 aus der VALUES-Liste:
 
+<StepPlayer sql={examples.update} start="conflict" />
+
+Geh es Schritt für Schritt durch: VALUES baut die zwei neuen Zeilen, dann prüft ON CONFLICT die `id` jeder Zeile.
+17 ist frei, also wird diese Zeile eingefügt; 3 ist vergeben, also wird das vorhandene Buch 3 aktualisiert. Der
+INSERT-Schritt zeigt beide Änderungen in der Tabelle. Jetzt führ es selbst aus (das SELECT danach zeigt beide
+Bücher):
+
 <SqlPanel snippet={update} fresh />
 
 Zwei Zeilen wurden geändert: Buch 17 wurde als neue Zeile eingefügt (`category_id` und `price` sind NULL, weil du
@@ -62,6 +71,10 @@ Kategorie bleiben, wie sie waren, weil nur `stock` in der SET-Liste steht.
 
 Manchmal ist die richtige Antwort auf eine Kollision: Die vorhandene Zeile in Ruhe lassen. Das ist
 **DO NOTHING**:
+
+<StepPlayer sql={examples.nothing} start="conflict" />
+
+Diesmal markiert der ON-CONFLICT-Schritt die Zeile für Buch 3 als übersprungen. Führ es selbst aus:
 
 <SqlPanel snippet={nothing} fresh />
 
@@ -90,6 +103,8 @@ du einfügen wolltest, `excluded`. MySQL hat kein ON CONFLICT: Du schreibst stat
 ohne dass du eine nennst. Seit MySQL 8.0.19 kannst du der neuen Zeile einen Namen geben (`VALUES (…) AS new`)
 und sie als `new.stock` lesen. Die Panels oben zeigen im MySQL-Modus den MySQL-Text, führen aber die
 PostgreSQL-Version aus, weil MySQL selbst im Browser nicht läuft.
+Die Schritt-für-Schritt-Ansichten folgen aber MySQLs Regeln. Schalte auf MySQL und sieh dir den INSERT-Schritt an:
+MySQL meldet für den Upsert 3 betroffene Zeilen, 1 für das neue Buch und 2 für das aktualisierte.
 
 **Fazit:** Ein einfaches INSERT schlägt fehl, wenn der Schlüssel schon existiert. `ON CONFLICT (id) DO UPDATE SET … =
 excluded.…` ändert stattdessen die vorhandene Zeile (MySQL: `ON DUPLICATE KEY UPDATE`), und `DO NOTHING` lässt

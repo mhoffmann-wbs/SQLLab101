@@ -98,6 +98,36 @@ export default {
 	'step.insert': 'INSERT INTO',
 	'step.set': 'SET',
 	'step.delete': 'DELETE',
+	'step.conflict': 'ON CONFLICT',
+	'step.returning': 'RETURNING',
+	'step.explainConflictTarget':
+		'ON CONFLICT ({key}) prüft jede neue Zeile: Ist ihr Wert in {key} in {table} schon vergeben?',
+	'step.explainConflictAny':
+		'Ohne Spaltenliste prüft ON CONFLICT jede neue Zeile gegen jeden Schlüssel von {table}: den Primärschlüssel und jede UNIQUE-Spalte.',
+	'step.explainIgnore':
+		'INSERT IGNORE prüft jede neue Zeile gegen jeden Schlüssel von {table} und überspringt eine Zeile, deren Schlüssel vergeben ist. Andere Fehler (NULL in einer NOT-NULL-Spalte, ein zu langer Text) macht es ebenfalls zu Warnungen, es kann also Fehler verstecken.',
+	'step.explainDuplicateKey':
+		'ON DUPLICATE KEY prüft jede neue Zeile gegen jeden Schlüssel von {table}: den Primärschlüssel und jede UNIQUE-Spalte.',
+	'step.explainConflictCounts':
+		'Schlüssel frei, die Zeile wird eingefügt: {i}. Schlüssel vergeben, die vorhandene Zeile wird aktualisiert: {u}. Übersprungen: {s}.',
+	'step.explainConflictNothing':
+		'DO NOTHING lässt die vorhandene Zeile in Ruhe und verwirft die neue.',
+	'step.explainConflictSkipCounts':
+		'Schlüssel frei, die Zeile wird eingefügt: {i}. Schlüssel vergeben, die Zeile wird übersprungen: {s}.',
+	'step.explainConflictUpdate':
+		'DO UPDATE SET ändert stattdessen die vorhandene Zeile. Darin ist excluded die neue Zeile, die du einfügen wolltest.',
+	'step.explainDuplicateUpdate':
+		'UPDATE ändert stattdessen die vorhandene Zeile. Darin ist {alias} die neue Zeile, die du einfügen wolltest.',
+	'step.explainUpsert':
+		'INSERT fügt die neuen Zeilen ein ({i}) und aktualisiert die vorhandenen ({u}): {k} Zeilen geändert. {table} hat jetzt {n} Zeilen.',
+	'step.explainUpsertMysql':
+		'MySQL meldet hier {m} betroffene Zeilen: 1 pro eingefügte Zeile und 2 pro aktualisierte (0, wenn sich nichts ändert).',
+	'step.explainReturning.insert':
+		'RETURNING gibt dir die Zeilen zurück, die INSERT eingefügt oder aktualisiert hat ({k}), mit ihren Werten jetzt. Praktisch für ids, die die Datenbank vergeben hat.',
+	'step.explainReturning.update':
+		'RETURNING gibt dir die Zeilen zurück, die UPDATE geändert hat ({k}), mit ihren neuen Werten.',
+	'step.explainReturning.delete':
+		'RETURNING gibt dir die Zeilen zurück, die DELETE entfernt hat ({k}), mit den Werten, die sie hatten.',
 	'step.tableAfter': 'Tabelle danach',
 	'step.explainFromUpdate':
 		'UPDATE arbeitet auf der Tabelle {table}. Es beginnt mit allen {n} Zeilen; WHERE wählt dann die aus, die geändert werden.',
@@ -267,6 +297,10 @@ export default {
 	'table.added': 'neue Zeile',
 	'table.changed': 'geändert',
 	'table.cascaded': 'durch ON DELETE CASCADE gelöscht',
+	'table.upsertInsert': 'Schlüssel frei → einfügen',
+	'table.upsertUpdate': '{key} vergeben → aktualisieren',
+	'table.upsertSkip': '{key} vergeben → überspringen',
+	'table.upsertKeep': '{key} vergeben, WHERE nicht TRUE → überspringen',
 	'table.empty': 'Keine Zeilen.',
 	'table.rowNumber': 'Zeile',
 	'controls.play': 'Abspielen',

@@ -141,10 +141,12 @@
 		window: 'step.window',
 		setop: 'step.result',
 		values: 'step.values',
+		conflict: 'step.conflict',
 		insert: 'step.insert',
 		update: 'step.set',
 		delete: 'step.delete',
 		cascade: 'step.cascade',
+		returning: 'step.returning',
 		create: 'step.create',
 		alter: 'step.alter',
 		drop: 'step.drop',
@@ -157,6 +159,9 @@
 		if (j) return j.type === 'inner' ? 'JOIN' : `${j.type.toUpperCase()} JOIN`;
 		const op = s.step?.setop;
 		if (op) return op.all ? `${op.op} ALL` : op.op;
+		if (s.kind === 'conflict' && s.step?.upsert?.style === 'duplicateKey')
+			return 'ON DUPLICATE KEY';
+		if (s.kind === 'conflict' && s.step?.upsert?.style === 'ignore') return 'INSERT IGNORE';
 		if (s.kind === 'from' && s.step?.dml === 'update') return 'UPDATE';
 		if (s.kind === 'result' && run && 'kind' in run.statement) return t(lang, 'step.tableAfter');
 		return t(lang, labels[s.kind]);
@@ -369,8 +374,52 @@
 				if (step.view.columns.some((c) => !c.target)) lines.push(t(lang, 'step.explainValuesNull'));
 				return lines;
 			}
+			case 'conflict': {
+				const u = step.upsert!;
+				const table = dmlTable(r);
+				const st = r.statement;
+				const lines = [
+					u.style === 'ignore'
+						? t(lang, 'step.explainIgnore', { table })
+						: u.style === 'duplicateKey'
+							? t(lang, 'step.explainDuplicateKey', { table })
+							: u.target.length
+								? t(lang, 'step.explainConflictTarget', { key: u.target.join(', '), table })
+								: t(lang, 'step.explainConflictAny', { table }),
+					u.action === 'nothing'
+						? t(lang, 'step.explainConflictSkipCounts', { i: u.inserted, s: u.skipped })
+						: t(lang, 'step.explainConflictCounts', { i: u.inserted, u: u.updated, s: u.skipped })
+				];
+				if (u.style === 'ignore') return lines;
+				if (u.action === 'nothing') lines.push(t(lang, 'step.explainConflictNothing'));
+				else if (u.style === 'conflict') lines.push(t(lang, 'step.explainConflictUpdate'));
+				else if ('kind' in st && st.kind === 'insert' && st.rowAlias)
+					lines.push(t(lang, 'step.explainDuplicateUpdate', { alias: st.rowAlias }));
+				return lines;
+			}
+			case 'returning':
+				return [
+					t(lang, dmlKey('step.explainReturning', step.dml ?? 'insert'), {
+						k: step.out.rows.length
+					})
+				];
 			case 'insert': {
 				const k = step.affected ?? 0;
+				const u = step.upsert;
+				if (u) {
+					const lines = [
+						t(lang, 'step.explainUpsert', {
+							i: u.inserted,
+							u: u.updated,
+							k,
+							table: dmlTable(r),
+							n: step.out.rows.length
+						})
+					];
+					if (dialect.current === 'mysql')
+						lines.push(t(lang, 'step.explainUpsertMysql', { m: u.mysql }));
+					return lines;
+				}
 				return [
 					t(lang, k === 1 ? 'step.explainInsertOne' : 'step.explainInsert', {
 						k,

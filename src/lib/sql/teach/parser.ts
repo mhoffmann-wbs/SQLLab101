@@ -28,7 +28,9 @@ import type {
 	Statement,
 	TableRef,
 	UpdateStmt,
-	WindowSpec
+	WindowSpec,
+	OnConflict,
+	Returning
 } from './ast.ts';
 import { TeachError, tokenize, type Token } from './lexer.ts';
 
@@ -575,6 +577,30 @@ export function parseStatement(sql: string): Statement {
 		return undefined;
 	}
 
+	/** The items of a SELECT list (and of RETURNING): expressions with aliases, *, table.*. */
+	function selectList(): SelectItem[] {
+		const items: SelectItem[] = [];
+		do {
+			if (items.length) next(); // the comma
+			const start = peek().start;
+			if (isOp('*')) {
+				next();
+				items.push({ kind: 'star', span: { start, end: lastEnd() } });
+				continue;
+			}
+			if ((peek().type === 'word' || peek().type === 'quoted') && isOp('.', 1) && isOp('*', 2)) {
+				const table = name();
+				next();
+				next();
+				items.push({ kind: 'star', table, span: { start, end: lastEnd() } });
+				continue;
+			}
+			const e = expr();
+			items.push({ kind: 'expr', expr: e, alias: alias(), span: { start, end: lastEnd() } });
+		} while (isOp(','));
+		return items;
+	}
+
 	function tableRef(): TableRef {
 		if (startsQuery()) {
 			const { query: q, span } = subquery();
@@ -636,25 +662,7 @@ export function parseStatement(sql: string): Statement {
 			distinct = true;
 		} else if (isWord('ALL')) next();
 
-		const items: SelectItem[] = [];
-		do {
-			if (items.length) next(); // the comma
-			const start = peek().start;
-			if (isOp('*')) {
-				next();
-				items.push({ kind: 'star', span: { start, end: lastEnd() } });
-				continue;
-			}
-			if ((peek().type === 'word' || peek().type === 'quoted') && isOp('.', 1) && isOp('*', 2)) {
-				const table = name();
-				next();
-				next();
-				items.push({ kind: 'star', table, span: { start, end: lastEnd() } });
-				continue;
-			}
-			const e = expr();
-			items.push({ kind: 'expr', expr: e, alias: alias(), span: { start, end: lastEnd() } });
-		} while (isOp(','));
+		const items = selectList();
 		spans.select = { start: selectTok.start, end: lastEnd() };
 
 		let from: TableRef | undefined;
@@ -838,11 +846,84 @@ export function parseStatement(sql: string): Statement {
 	// --- INSERT / UPDATE / DELETE ---
 	/** Clauses of the dialects' DML extensions that the visualiser doesn't show. */
 	function dmlExtras() {
-		if (isWord('RETURNING')) unsupported("The visualiser can't show RETURNING yet");
-		if (isWord('ON')) unsupported("The visualiser can't show ON CONFLICT / ON DUPLICATE KEY yet");
 		if (isWord('ORDER') || isWord('LIMIT')) {
 			unsupported("The visualiser can't show ORDER BY / LIMIT in UPDATE or DELETE");
 		}
+	}
+
+	/** [RETURNING items] at the end of INSERT / UPDATE / DELETE. */
+	function returning(): Returning | undefined {
+		if (!isWord('RETURNING')) return undefined;
+		const start = next().start;
+		const items = selectList();
+		return { items, span: { start, end: lastEnd() } };
+	}
+
+	/** column = expr, … after SET (UPDATE, DO UPDATE SET, ON DUPLICATE KEY UPDATE). */
+	function setList(): SetItem[] {
+		const sets: SetItem[] = [];
+		do {
+			if (sets.length) next();
+			const itemStart = peek().start;
+			let column = name();
+			if (isOp('.')) {
+				next();
+				column = name();
+			}
+			expectOp('=');
+			sets.push({ column, expr: expr(), span: { start: itemStart, end: lastEnd() } });
+		} while (isOp(','));
+		return sets;
+	}
+
+	/** ON CONFLICT [(columns)] DO NOTHING | DO UPDATE SET … [WHERE …], or ON DUPLICATE KEY UPDATE …. */
+	function onConflict(): OnConflict {
+		const start = expectWord('ON').start;
+		if (isWord('DUPLICATE')) {
+			next();
+			expectWord('KEY');
+			expectWord('UPDATE');
+			const sets = setList();
+			return {
+				style: 'duplicateKey',
+				target: [],
+				action: 'update',
+				sets,
+				span: { start, end: lastEnd() }
+			};
+		}
+		expectWord('CONFLICT');
+		let target: string[] = [];
+		if (isWord('ON') && isWord('CONSTRAINT', 1)) {
+			unsupported(
+				"The visualiser can't show ON CONFLICT ON CONSTRAINT yet; name the columns instead"
+			);
+		}
+		if (isOp('(')) target = nameList();
+		if (isWord('WHERE')) unsupported("The visualiser can't show ON CONFLICT (…) WHERE yet");
+		expectWord('DO');
+		if (isWord('NOTHING')) {
+			next();
+			return {
+				style: 'conflict',
+				target,
+				action: 'nothing',
+				sets: [],
+				span: { start, end: lastEnd() }
+			};
+		}
+		expectWord('UPDATE');
+		expectWord('SET');
+		const sets = setList();
+		const w = where();
+		return {
+			style: 'conflict',
+			target,
+			action: 'update',
+			sets,
+			where: w.where,
+			span: { start, end: lastEnd() }
+		};
 	}
 
 	function where(): { where?: Expr; span?: Span } {
@@ -854,9 +935,25 @@ export function parseStatement(sql: string): Statement {
 
 	function insert(): InsertStmt {
 		const start = next().start;
-		if (isWord('OR') || isWord('IGNORE')) unsupported("The visualiser can't show INSERT OR … yet");
+		if (isWord('OR')) unsupported("The visualiser can't show INSERT OR … yet");
+		let ignore: OnConflict | undefined;
+		if (isWord('IGNORE')) {
+			const t = next();
+			ignore = {
+				style: 'ignore',
+				target: [],
+				action: 'nothing',
+				sets: [],
+				span: { start: t.start, end: lastEnd() }
+			};
+		}
 		expectWord('INTO');
 		const table = name();
+		let insertAlias: string | undefined;
+		if (isWord('AS')) {
+			next();
+			insertAlias = name();
+		}
 		const columns: string[] = [];
 		if (isOp('(')) {
 			next();
@@ -869,6 +966,7 @@ export function parseStatement(sql: string): Statement {
 		const stmt: InsertStmt = {
 			kind: 'insert',
 			table,
+			alias: insertAlias,
 			columns,
 			spans: { insert: { start, end: lastEnd() } }
 		};
@@ -902,7 +1000,20 @@ export function parseStatement(sql: string): Statement {
 					: 'Expected (columns), VALUES or SELECT here'
 			);
 		}
-		dmlExtras();
+		if (isWord('AS') && stmt.values) {
+			const aStart = next().start;
+			stmt.rowAlias = name();
+			if (isOp('(')) unsupported("The visualiser can't show column names after AS here yet");
+			stmt.spans.rowAlias = { start: aStart, end: lastEnd() };
+		}
+		stmt.conflict = ignore;
+		if (isWord('ON')) {
+			if (ignore)
+				unsupported("The visualiser can't show INSERT IGNORE together with ON DUPLICATE KEY");
+			stmt.conflict = onConflict();
+			if (isWord('ON')) unsupported("The visualiser can't show several ON CONFLICT clauses");
+		}
+		stmt.returning = returning();
 		return stmt;
 	}
 
@@ -914,18 +1025,7 @@ export function parseStatement(sql: string): Statement {
 		if (table.subquery) fail('Expected a table name after UPDATE');
 		const updateSpan = { start, end: lastEnd() };
 		const setStart = expectWord('SET').start;
-		const sets: SetItem[] = [];
-		do {
-			if (sets.length) next();
-			const itemStart = peek().start;
-			let column = name();
-			if (isOp('.')) {
-				next();
-				column = name();
-			}
-			expectOp('=');
-			sets.push({ column, expr: expr(), span: { start: itemStart, end: lastEnd() } });
-		} while (isOp(','));
+		const sets = setList();
 		const setSpan = { start: setStart, end: lastEnd() };
 		if (isWord('FROM')) unsupported("The visualiser can't show UPDATE … FROM yet");
 		const w = where();
@@ -936,6 +1036,7 @@ export function parseStatement(sql: string): Statement {
 			bareAlias: bareAlias && table.alias !== undefined,
 			sets,
 			where: w.where,
+			returning: returning(),
 			spans: { update: updateSpan, set: setSpan, where: w.span }
 		};
 	}
@@ -955,6 +1056,7 @@ export function parseStatement(sql: string): Statement {
 			table,
 			bareAlias: bareAlias && table.alias !== undefined,
 			where: w.where,
+			returning: returning(),
 			spans: { delete: deleteSpan, where: w.span }
 		};
 	}

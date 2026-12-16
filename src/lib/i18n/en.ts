@@ -96,6 +96,35 @@ export default {
 	'step.insert': 'INSERT INTO',
 	'step.set': 'SET',
 	'step.delete': 'DELETE',
+	'step.conflict': 'ON CONFLICT',
+	'step.returning': 'RETURNING',
+	'step.explainConflictTarget':
+		'ON CONFLICT ({key}) checks each new row: is its {key} already taken in {table}?',
+	'step.explainConflictAny':
+		'Without a column list, ON CONFLICT checks each new row against every key of {table}: the primary key and each UNIQUE column.',
+	'step.explainIgnore':
+		'INSERT IGNORE checks each new row against every key of {table} and skips a row whose key is taken. It also turns other errors (a NULL in a NOT NULL column, a text too long) into warnings, so it can hide mistakes.',
+	'step.explainDuplicateKey':
+		'ON DUPLICATE KEY checks each new row against every key of {table}: the primary key and each UNIQUE column.',
+	'step.explainConflictCounts':
+		'Key free, so the row gets inserted: {i}. Key taken, so the existing row gets updated: {u}. Skipped: {s}.',
+	'step.explainConflictNothing': 'DO NOTHING leaves the existing row alone and drops the new one.',
+	'step.explainConflictSkipCounts':
+		'Key free, so the row gets inserted: {i}. Key taken, so the row gets skipped: {s}.',
+	'step.explainConflictUpdate':
+		'DO UPDATE SET changes the existing row instead. In it, excluded is the new row you tried to insert.',
+	'step.explainDuplicateUpdate':
+		'UPDATE changes the existing row instead. In it, {alias} is the new row you tried to insert.',
+	'step.explainUpsert':
+		'INSERT adds the new rows ({i}) and updates the existing ones ({u}): {k} rows changed. {table} now has {n} rows.',
+	'step.explainUpsertMysql':
+		'MySQL reports {m} affected rows here: 1 per inserted row and 2 per updated row (0 if the update changes nothing).',
+	'step.explainReturning.insert':
+		'RETURNING hands back the rows INSERT added or updated ({k}), with their values now. Handy for ids the database chose.',
+	'step.explainReturning.update':
+		'RETURNING hands back the rows UPDATE changed ({k}), with their new values.',
+	'step.explainReturning.delete':
+		'RETURNING hands back the rows DELETE removed ({k}), with the values they had.',
 	'step.tableAfter': 'Table after',
 	'step.explainFromUpdate':
 		'UPDATE works on the table {table}. It starts with all {n} rows; WHERE then picks the ones to change.',
@@ -259,6 +288,10 @@ export default {
 	'table.added': 'new row',
 	'table.changed': 'changed',
 	'table.cascaded': 'deleted by ON DELETE CASCADE',
+	'table.upsertInsert': 'key free → insert',
+	'table.upsertUpdate': '{key} taken → update',
+	'table.upsertSkip': '{key} taken → skip',
+	'table.upsertKeep': '{key} taken, WHERE not TRUE → skip',
 	'table.empty': 'No rows.',
 	'table.rowNumber': 'Row',
 	'controls.play': 'Play',

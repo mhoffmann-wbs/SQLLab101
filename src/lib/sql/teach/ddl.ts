@@ -13,7 +13,7 @@ import type {
 	ReferenceSpec
 } from './ast.ts';
 import { evaluate } from './evaluate.ts';
-import { checkConstraints, columnMissing, tableColumns, tableMissing } from './dml.ts';
+import { checkConstraints, columnMissing, syntaxError, tableColumns, tableMissing } from './dml.ts';
 import { fail, type Env, type Step, type StepColumn, type StepTable } from './run.ts';
 import { TeachError } from './lexer.ts';
 
@@ -23,15 +23,6 @@ export interface DdlResult {
 	result: StepTable;
 	tables: TableDef[];
 }
-
-const syntaxError = (word: string, dialect: Dialect): never =>
-	fail(
-		dialect === 'postgres'
-			? `syntax error at or near "${word}"`
-			: dialect === 'sqlite'
-				? `near "${word}": syntax error`
-				: `You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near '${word}'`
-	);
 
 const unsupported = (message: string): never => {
 	throw new TeachError(message, 'unsupported');

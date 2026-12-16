@@ -157,22 +157,49 @@ export interface Query {
 	spans: Partial<Record<'with' | 'orderBy' | 'limit', Span>>;
 }
 
-/** INSERT INTO table [(columns)] VALUES (…), (…) | query. */
-export interface InsertStmt {
-	kind: 'insert';
-	table: string;
-	/** The column list as written; empty means every column of the table, in order. */
-	columns: string[];
-	/** VALUES rows, or the query whose rows are inserted. */
-	values?: Expr[][];
-	query?: Query;
-	spans: { insert: Span; values?: Span; query?: Span };
+/** RETURNING items: the rows a statement inserted, changed or deleted, handed back like a SELECT. */
+export interface Returning {
+	items: SelectItem[];
+	span: Span;
 }
 
 export interface SetItem {
 	column: string;
 	expr: Expr;
 	span: Span;
+}
+
+/**
+ * What an INSERT does with a row whose key is already taken: ON CONFLICT [(columns)] DO NOTHING |
+ * DO UPDATE SET … [WHERE …] (PostgreSQL, SQLite), or ON DUPLICATE KEY UPDATE … / INSERT IGNORE (MySQL).
+ */
+export interface OnConflict {
+	style: 'conflict' | 'duplicateKey' | 'ignore';
+	/** The key named in ON CONFLICT (…); empty: any primary key or UNIQUE column. */
+	target: string[];
+	action: 'nothing' | 'update';
+	sets: SetItem[];
+	/** DO UPDATE … WHERE: only rows where it is TRUE get updated. */
+	where?: Expr;
+	span: Span;
+}
+
+/** INSERT INTO table [AS alias] [(columns)] VALUES (…), (…) | query [ON CONFLICT …] [RETURNING …]. */
+export interface InsertStmt {
+	kind: 'insert';
+	table: string;
+	/** INSERT INTO table AS alias (PostgreSQL, SQLite): the name ON CONFLICT and RETURNING use. */
+	alias?: string;
+	/** The column list as written; empty means every column of the table, in order. */
+	columns: string[];
+	/** VALUES rows, or the query whose rows are inserted. */
+	values?: Expr[][];
+	query?: Query;
+	/** MySQL: VALUES (…) AS new, the name of the new row in ON DUPLICATE KEY UPDATE. */
+	rowAlias?: string;
+	conflict?: OnConflict;
+	returning?: Returning;
+	spans: { insert: Span; values?: Span; query?: Span; rowAlias?: Span };
 }
 
 /** UPDATE table [alias] SET column = expr, … [WHERE …]. */
@@ -183,6 +210,7 @@ export interface UpdateStmt {
 	where?: Expr;
 	/** The alias was written without AS (SQLite rejects that here). */
 	bareAlias?: boolean;
+	returning?: Returning;
 	spans: { update: Span; set: Span; where?: Span };
 }
 
@@ -192,6 +220,7 @@ export interface DeleteStmt {
 	table: TableRef;
 	where?: Expr;
 	bareAlias?: boolean;
+	returning?: Returning;
 	spans: { delete: Span; where?: Span };
 }
 
@@ -316,6 +345,13 @@ export function children(e: Expr): Expr[] {
 		default:
 			return [];
 	}
+}
+
+/** Every column reference in an expression (not looking inside subqueries). */
+export function columnsIn(e: Expr | undefined): Extract<Expr, { kind: 'column' }>[] {
+	if (!e) return [];
+	if (e.kind === 'column') return [e];
+	return children(e).flatMap(columnsIn);
 }
 
 /** Every subquery in an expression (not looking inside subqueries). */

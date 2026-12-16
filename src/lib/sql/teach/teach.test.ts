@@ -527,14 +527,85 @@ describe('INSERT, UPDATE and DELETE', () => {
 		expect(err('UPDATE books b SET stock = 1', 'sqlite')).toBe('near "b": syntax error');
 	});
 
-	it('leaves RETURNING and upserts to the SQL panel', () => {
-		for (const sql of [
-			'DELETE FROM books WHERE id = 1 RETURNING title',
-			"INSERT INTO categories VALUES (1, 'X') ON CONFLICT (id) DO NOTHING",
-			"INSERT INTO categories VALUES (1, 'X') ON DUPLICATE KEY UPDATE name = 'X'"
-		]) {
-			expect(teachError(() => run(sql)).kind, sql).toBe('unsupported');
-		}
+	it('hands back the changed rows with RETURNING (not in MySQL)', () => {
+		const r = run('UPDATE books SET stock = stock + 1 WHERE id < 3 RETURNING id, stock');
+		expect(r.steps.map((s) => s.kind)).toEqual(['from', 'where', 'update', 'returning']);
+		expect(r.returned?.rows.map((x) => x.cells)).toEqual([
+			[1, 13],
+			[2, 5]
+		]);
+		// DELETE returns the old values
+		expect(
+			run('DELETE FROM categories WHERE id = 5 RETURNING name').returned?.rows[0].cells
+		).toEqual(['Poetry']);
+		expect(
+			teachError(() => run('DELETE FROM books WHERE id = 1 RETURNING title', 'mysql')).message
+		).toMatch(/near 'RETURNING title'/);
+	});
+
+	const upsert =
+		"INSERT INTO books (id, title, author_id, stock) VALUES (17, 'Tide Tables', 1, 5), (3, 'A Map of Tea', 3, 20)";
+	it('decides per new row in an upsert: insert, update or skip', () => {
+		const r = run(`${upsert} ON CONFLICT (id) DO UPDATE SET stock = excluded.stock`);
+		expect(r.steps.map((s) => s.kind)).toEqual(['values', 'conflict', 'insert']);
+		const conflict = r.steps[1];
+		expect(conflict.view.rows.map((x) => x.upsert)).toEqual([
+			{ action: 'insert' },
+			{ action: 'update', key: 'id = 3' }
+		]);
+		expect(conflict.upsert).toMatchObject({ inserted: 1, updated: 1, skipped: 0, mysql: 3 });
+		const changed = r.steps[2].view.rows.find((x) => x.state === 'changed');
+		expect(changed?.before?.[changed.cells.length - 1]).not.toBe(changed?.cells.at(-1));
+		expect(r.affected).toBe(2);
+		const skip = run(`${upsert} ON CONFLICT DO NOTHING`);
+		expect(skip.steps[1].view.rows.map((x) => x.upsert?.action)).toEqual(['insert', 'skip']);
+		expect(skip.affected).toBe(1);
+	});
+
+	it('models ON DUPLICATE KEY UPDATE in MySQL', () => {
+		const r = run(`${upsert} AS new ON DUPLICATE KEY UPDATE stock = new.stock`, 'mysql');
+		expect(r.affected).toBe(2);
+		expect(r.steps[1].upsert?.mysql).toBe(3); // 1 per new row, 2 per changed row
+		expect(r.result.rows.find((x) => x.cells[0] === 3)?.cells).toContain(20);
+		// any key counts, and MySQL compares text without case
+		const p = run(
+			"INSERT INTO categories (id, name) VALUES (9, 'poetry') AS new ON DUPLICATE KEY UPDATE name = new.name",
+			'mysql'
+		);
+		expect(p.steps[1].view.rows[0].upsert).toEqual({ action: 'update', key: "name = 'poetry'" });
+		// INSERT IGNORE skips a taken key (MySQL only)
+		const ignore = run(upsert.replace('INSERT', 'INSERT IGNORE'), 'mysql');
+		expect(ignore.steps[1].view.rows.map((x) => x.upsert?.action)).toEqual(['insert', 'skip']);
+		expect(teachError(() => run(upsert.replace('INSERT', 'INSERT IGNORE'))).message).toBe(
+			'syntax error at or near "IGNORE"'
+		);
+		// a row that gets its own values back isn't counted
+		const same = run(`${upsert} AS new ON DUPLICATE KEY UPDATE stock = books.stock`, 'mysql');
+		expect(same.steps[1].upsert?.mysql).toBe(1);
+	});
+
+	it("words the dialects' upsert errors like the engines", () => {
+		expect(teachError(() => run(`${upsert} ON CONFLICT (id) DO NOTHING`, 'mysql')).message).toMatch(
+			/near 'ON CONFLICT \(id\) DO NOTHING'/
+		);
+		expect(
+			teachError(() => run(`${upsert} AS new ON DUPLICATE KEY UPDATE stock = new.stock`)).message
+		).toBe('syntax error at or near "AS"');
+		expect(
+			teachError(() => run(`${upsert} ON DUPLICATE KEY UPDATE stock = 1`, 'sqlite')).message
+		).toBe('near "DUPLICATE": syntax error');
+		expect(
+			teachError(() => run(`${upsert} ON CONFLICT (id) DO UPDATE SET stock = stock + 1`)).message
+		).toBe('column reference "stock" is ambiguous');
+		// SQLite reads a bare column as the existing row's
+		expect(
+			run(`${upsert} ON CONFLICT (id) DO UPDATE SET stock = stock + 1`, 'sqlite').result.rows.find(
+				(x) => x.cells[0] === 3
+			)?.cells
+		).toContain(1);
+		expect(teachError(() => run(`${upsert} ON CONFLICT (title) DO NOTHING`)).message).toBe(
+			'there is no unique or exclusion constraint matching the ON CONFLICT specification'
+		);
 	});
 });
 

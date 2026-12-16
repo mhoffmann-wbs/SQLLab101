@@ -135,7 +135,22 @@
 							{/if}{formatCell(cell, col.decimals)}
 						</td>
 					{/each}
-					{#if row.state === 'duplicate' && row.duplicateOf !== undefined}
+					{#if row.upsert}
+						{@const u = row.upsert}
+						<td class="tag">
+							{u.action === 'insert'
+								? t(lang, 'table.upsertInsert')
+								: t(
+										lang,
+										u.action === 'update'
+											? 'table.upsertUpdate'
+											: u.action === 'skip'
+												? 'table.upsertSkip'
+												: 'table.upsertKeep',
+										{ key: u.key ?? '' }
+									)}
+						</td>
+					{:else if row.state === 'duplicate' && row.duplicateOf !== undefined}
 						{@const n = table.rows.findIndex((r) => r.id === row.duplicateOf) + 1}
 						<td class="tag">{t(lang, 'table.duplicateOf', { n })}</td>
 					{:else if row.state === 'padded'}
@@ -231,7 +246,7 @@
 		);
 	}
 	/* Muted colour rather than opacity: the text must keep AA contrast. */
-	tr.dropped td:not(.verdict-col),
+	tr.dropped td:not(.verdict-col):not(.tag),
 	tr.duplicate td:not(.tag) {
 		color: var(--muted);
 		text-decoration: line-through;

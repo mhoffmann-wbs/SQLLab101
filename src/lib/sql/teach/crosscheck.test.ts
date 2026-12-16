@@ -87,7 +87,23 @@ describe.each(['postgres', 'sqlite'] as const)('teaching engine vs %s', (dialect
 			const real = await engine.exec(prefix + sql);
 			if (!real.ok) throw new Error(`${dialect} rejected the statement: ${real.error}`);
 			const own = real.results.at(-1)!;
-			if (run.affected !== undefined) expect(run.affected).toBe(own.rowsAffected);
+			if (run.returned) {
+				// RETURNING: the engines hand back rows instead of a count
+				const back = compareResults(
+					{
+						command: 'RETURNING',
+						columns: run.returned.columns.map((c) => ({ name: c.name, kind: c.kind })),
+						rows: run.returned.rows.map((r) => r.cells),
+						rowsAffected: null
+					},
+					own,
+					{ ordered: false, names: true }
+				);
+				expect(
+					back,
+					`RETURNING ${back}: teach ${JSON.stringify(run.returned.rows.map((r) => r.cells))} vs ${dialect} ${JSON.stringify(own.rows)}`
+				).toBeNull();
+			} else if (run.affected !== undefined) expect(run.affected).toBe(own.rowsAffected);
 			const after = await engine.exec(`SELECT * FROM ${target}`);
 			if ('kind' in run.statement && run.statement.kind === 'drop') {
 				expect(after.ok, `${target} should be gone`).toBe(false);

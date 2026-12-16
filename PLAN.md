@@ -215,7 +215,7 @@ Learned in Phases 1–2 (use in the content):
       type (PostgreSQL/MySQL round and reject, SQLite keeps), SQLite numbers a NULL INTEGER PRIMARY KEY,
       constraints NOT NULL / primary key / UNIQUE (MySQL case-insensitive) / foreign keys (both directions)
       with each dialect's message. Crosscheck compares the table after the change and the row count.
-      Later: RETURNING, ON CONFLICT / ON DUPLICATE KEY, UPDATE … FROM, DEFAULT.
+      Later: UPDATE … FROM, DEFAULT (RETURNING and upserts: Phase 7).
 - [x] Chapter 11, 4 modules: changing-data/{insert, update, delete, upsert} (every data-changing panel is
       `fresh`; upsert without a step-through); missions `changing-data-delivery-day`,
       `changing-data-spring-cleaning` (state goals). Chapter tile art. Mission messages render `code`.
@@ -270,6 +270,23 @@ Learned in Phases 1–2 (use in the content):
       `transactions-cancel-order`; the mission page counts state goals only once no transaction is open and
       says so. Chapter tile art.
 
+### Phase 7 – Follow-ups from the "Later" notes
+
+- [x] Teaching engine: RETURNING and upserts. RETURNING after INSERT / UPDATE / DELETE is a 'returning' step,
+      a SELECT over the rows inserted or changed (new values) or deleted (old values); subqueries in it see the
+      tables before the statement in PostgreSQL, after it in SQLite; aggregates refused per dialect; MySQL
+      rejects it as a syntax error before running. Upserts: `INSERT [AS alias] …` with `ON CONFLICT [(key)]`
+      `DO NOTHING` or `DO UPDATE SET … [WHERE …]`, MySQL's `VALUES … AS new ON DUPLICATE KEY UPDATE` and
+      `INSERT IGNORE` (key conflicts only; MySQL's other warnings stay errors here). A 'conflict' step tags
+      each new row (key free → insert / taken → update / skip), then the INSERT step shows added and changed
+      rows; MySQL's count (1 per insert, 2 per changed row) in the explanation. Modelled per dialect and
+      checked against both engines: the conflict target must match a key, PostgreSQL needs one for DO
+      UPDATE and calls a bare column ambiguous (SQLite reads it as the existing row), PostgreSQL refuses to
+      touch a row twice (SQLite updates it again), the other keys still fail. Crosscheck compares RETURNING
+      rows with the engines' (they report no count then); 12 corpus queries; MySQL rules in `teach.test.ts`.
+      `changing-data/upsert` got step-throughs for DO UPDATE and DO NOTHING (per-dialect snippets).
+      Fix: SQLite's aggregate-misuse message names the function as written.
+
 ## Additional examples (backlog)
 
 _(Ideas for second/third examples inside existing modules go here.)_
@@ -282,7 +299,7 @@ _(Ideas for second/third examples inside existing modules go here.)_
   (needs teaching-engine support).
 - `subqueries/correlated-exists`: the most expensive book per category as its own step-through.
 - `changing-data/insert`: INSERT … VALUES with a `RETURNING` clause (new ids back); inserting a whole order (orders + order_items) step by step.
-- `changing-data/upsert`: a StepPlayer for ON CONFLICT … DO UPDATE (needs teaching-engine support); a counter upsert (`stock = books.stock + excluded.stock`).
+- `changing-data/upsert`: a counter upsert (`stock = books.stock + excluded.stock`) as its own step-through, with RETURNING; DO UPDATE … WHERE as a step-through (the 'keep' outcome).
 - `changing-data/update`: SET with CASE (`price = CASE WHEN stock = 0 THEN price * 0.8 ELSE price END`); UPDATE … FROM / correlated
   UPDATE (`SET price = (SELECT …)`) once MySQL/PostgreSQL syntax differences have a feature entry.
 - `changing-data/delete`: deleting duplicates (keep the lowest id); NOT EXISTS version as its own step-through.
