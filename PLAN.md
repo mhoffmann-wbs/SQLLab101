@@ -287,6 +287,25 @@ Learned in Phases 1–2 (use in the content):
       `changing-data/upsert` got step-throughs for DO UPDATE and DO NOTHING (per-dialect snippets).
       Fix: SQLite's aggregate-misuse message names the function as written.
 
+### Phase 8 – Next steps (ranked)
+
+The open "Later" notes of Phases 2–6, in the order to do them. Tick an item here and in its phase note.
+
+- [ ] Changing data and creating tables (Phase 6 "Later"): `UPDATE … FROM` and SET with a subquery; `DEFAULT` /
+      `DEFAULT VALUES` in INSERT, then the insert module's RETURNING example (new ids back, on a table with an
+      identity column); `CREATE TABLE … AS SELECT`, `ADD CONSTRAINT`, `ALTER COLUMN TYPE`. Unlocks the
+      `changing-data/update` and `creating-tables/*` backlog examples.
+- [ ] A "step through your query" StepPlayer on mission pages (Phase 3 "Later"; `Mission.svelte`).
+- [ ] Smaller teaching-engine gaps: SQLite's SELECT aliases in WHERE / HAVING and `JOIN` without `ON` as a
+      cross join (Phase 4 "Later"); GROUPS frames, RANGE with offsets, named windows, PERCENT_RANK / CUME_DIST
+      (Phase 5 "Later"); WITH RECURSIVE (backlog: `subqueries/with-ctes`).
+- [ ] New visuals: the window frame per row; a row-matching join visual (two tables with lines); a "written vs
+      logical order" component for `aggregation/execution-order` (Phase 4 "Later"); highlighting every window
+      function's span; a correlated subquery stepped through for one chosen row (Phase 5 "Later").
+- [ ] Content only: the examples backlog below, one module at a time (Sonnet subagents, per CLAUDE.md).
+- [ ] Housekeeping: tests for the teaching engine's MySQL rules (Phase 2 "Later"); the upsert tests in
+      `teach.test.ts` cover part of it, so first list what is still untested.
+
 ## Additional examples (backlog)
 
 _(Ideas for second/third examples inside existing modules go here.)_
