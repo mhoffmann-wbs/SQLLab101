@@ -2,7 +2,7 @@
 	import StepPlayer from '#lib/viz/StepPlayer.svelte';
 	import SqlPanel from '#lib/editor/SqlPanel.svelte';
 	import TryThis from '#lib/ui/TryThis.svelte';
-	import examples from './examples.ts';
+	import examples, { setup } from './examples.ts';
 	const partial = String.raw`INSERT INTO customers (id, name, country, joined_on)
 VALUES (11, 'Ella Moss', 'UK', '2025-01-10');
 SELECT * FROM customers WHERE id = 11`;
@@ -89,6 +89,28 @@ Und was ist mit der `id` selbst? Lass sie weg und sieh, was dein Dialekt macht:
 
 <SqlPanel snippet={noId} fresh />
 
+## Neue ids zurück: RETURNING
+
+Wenn die Tabelle neue Zeilen selbst nummeriert, kennst du ihre ids vor dem INSERT nicht. Oft brauchst du sie
+aber sofort, zum Beispiel um die Positionen einer gerade angelegten Bestellung hinzuzufügen. Hier nummeriert eine
+kleine Tabelle `wishlist` (`id`, `customer_id`, `book_id`) ihre ids automatisch und enthält schon zwei Wünsche,
+die ids 1 und 2. Kunde 3 fügt zwei Bücher hinzu, und **RETURNING** verlangt die neuen Zeilen zurück:
+
+<StepPlayer sql={examples.newIds} {setup} start="returning" />
+
+Nach **values** und **insert** gibt der Schritt **returning** ein kleines Ergebnis zurück: eine Zeile pro neuer
+Zeile, mit den Spalten, die du hinter RETURNING aufgezählt hast. Die Datenbank hat die ids 3 und 4 vergeben, und
+du hast sie ohne zweite Abfrage. RETURNING funktioniert wie die Spaltenliste eines SELECT über die neuen Zeilen,
+`RETURNING *` liefert also jede Spalte.
+
+<TryThis>
+
+- Klicke auf **Abfrage ändern** und ersetze `RETURNING id, book_id` durch `RETURNING *`.
+- Nimm `id` in die Spaltenliste auf und schreibe `DEFAULT` als Wert: `(id, customer_id, book_id) VALUES (DEFAULT, 3, 7)`. DEFAULT bedeutet „das, was diese Spalte bekommt, wenn du sie weglässt“. Akzeptiert dein Dialekt das?
+- Schreibe jetzt stattdessen eine eigene id: `VALUES (10, 3, 7)`. Was sagt PostgreSQL, und was machen SQLite und MySQL?
+
+</TryThis>
+
 ## Das Ergebnis einer Abfrage einfügen
 
 Statt VALUES kannst du ein **SELECT** schreiben. Jede Zeile, die die Abfrage liefert, wird eine neue Zeile. Die
@@ -119,7 +141,15 @@ genau so, wie du es angibst. Führe das aus und vergleiche den Preis:
 
 <SqlPanel snippet={fit} fresh />
 
+Die Tabelle `wishlist` zeigt die übrigen Unterschiede. MySQL kennt kein RETURNING: Nach dem INSERT liefert
+`SELECT LAST_INSERT_ID()` die id der ersten neuen Zeile (die anderen folgen darauf). SQLite kennt kein DEFAULT
+innerhalb von VALUES; lass die Spalte stattdessen weg. `GENERATED ALWAYS` in PostgreSQL lehnt eine selbst
+geschriebene id ab, SQLite und MySQL speichern sie und zählen danach weiter. `INSERT INTO wishlist DEFAULT VALUES`
+fügt eine Zeile nur aus Standardwerten hinzu (PostgreSQL und SQLite; hier schlägt es fehl, weil `customer_id`
+nicht NULL sein darf).
+
 **Fazit:** `INSERT INTO tabelle (spalten) VALUES (…), (…)` fügt Zeilen hinzu, die den Spalten nach Position
 zugeordnet werden. Weggelassene Spalten werden NULL (oder bekommen ihren Standardwert), und eine Zeile, die eine
 Regel verletzt, lässt die ganze Anweisung fehlschlagen. `INSERT … SELECT` fügt die Zeilen einer Abfrage ein,
-und das SELECT solltest du dir vorher einzeln ansehen.
+und das SELECT solltest du dir vorher einzeln ansehen. `RETURNING` gibt die neuen Zeilen samt ids zurück
+(nicht in MySQL).

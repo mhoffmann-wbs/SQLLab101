@@ -165,6 +165,10 @@ export default {
 		'This is the table {table} after the change: {n} rows. The statement itself returns no rows, only how many it changed.',
 	'step.explainAfterOne':
 		'This is the table {table} after the change: 1 row. The statement itself returns no rows, only how many it changed.',
+	'step.explainAfterReturning':
+		'This is the table {table} after the change: {n} rows. What the statement hands back are the rows of the RETURNING step.',
+	'step.explainAfterReturningOne':
+		'This is the table {table} after the change: 1 row. What the statement hands back are the rows of the RETURNING step.',
 	'step.cascade': 'ON DELETE',
 	'step.create': 'CREATE TABLE',
 	'step.alter': 'ALTER TABLE',

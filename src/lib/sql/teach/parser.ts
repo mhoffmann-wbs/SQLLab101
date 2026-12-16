@@ -871,6 +871,7 @@ export function parseStatement(sql: string): Statement {
 				column = name();
 			}
 			expectOp('=');
+			if (isWord('DEFAULT')) unsupported("The visualiser can't show SET … = DEFAULT yet");
 			sets.push({ column, expr: expr(), span: { start: itemStart, end: lastEnd() } });
 		} while (isOp(','));
 		return sets;
@@ -979,8 +980,10 @@ export function parseStatement(sql: string): Statement {
 				const row: Expr[] = [];
 				do {
 					if (row.length) next();
-					if (isWord('DEFAULT')) unsupported("The visualiser can't show DEFAULT yet");
-					row.push(expr());
+					if (isWord('DEFAULT')) {
+						next();
+						row.push({ kind: 'default' });
+					} else row.push(expr());
 				} while (isOp(','));
 				expectOp(')');
 				rows.push(row);
@@ -991,8 +994,11 @@ export function parseStatement(sql: string): Statement {
 			const qStart = peek().start;
 			stmt.query = query();
 			stmt.spans.query = { start: qStart, end: lastEnd() };
-		} else if (isWord('DEFAULT')) {
-			unsupported("The visualiser can't show DEFAULT VALUES yet");
+		} else if (isWord('DEFAULT') && !columns.length) {
+			const dStart = next().start;
+			expectWord('VALUES');
+			stmt.defaultValues = true;
+			stmt.spans.values = { start: dStart, end: lastEnd() };
 		} else {
 			fail(
 				columns.length

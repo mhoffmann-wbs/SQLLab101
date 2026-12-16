@@ -201,7 +201,8 @@
 			const name =
 				st.kind === 'alter' && st.action.kind === 'renameTable' ? st.action.to : dmlTable(r);
 			const n = r.result.rows.length;
-			return [t(lang, n === 1 ? 'step.explainAfterOne' : 'step.explainAfter', { table: name, n })];
+			const key = r.returned ? 'step.explainAfterReturning' : 'step.explainAfter';
+			return [t(lang, n === 1 ? `${key}One` : key, { table: name, n })];
 		}
 		if (!step) {
 			const n = r.result.rows.length;

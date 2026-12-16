@@ -2,7 +2,7 @@
 	import StepPlayer from '#lib/viz/StepPlayer.svelte';
 	import SqlPanel from '#lib/editor/SqlPanel.svelte';
 	import TryThis from '#lib/ui/TryThis.svelte';
-	import examples from './examples.ts';
+	import examples, { setup } from './examples.ts';
 	const partial = String.raw`INSERT INTO customers (id, name, country, joined_on)
 VALUES (11, 'Ella Moss', 'UK', '2025-01-10');
 SELECT * FROM customers WHERE id = 11`;
@@ -84,6 +84,27 @@ What about the `id` itself? Leave it out and see what your dialect does:
 
 <SqlPanel snippet={noId} fresh />
 
+## New ids back: RETURNING
+
+When the table numbers new rows itself, you don't know their ids before the insert. Yet you often need them
+right away, for example to add the items of an order you just created. Here a small `wishlist` table
+(`id`, `customer_id`, `book_id`) numbers its ids automatically and already holds two wishes, ids 1 and 2.
+Customer 3 adds two books, and **RETURNING** asks for the new rows back:
+
+<StepPlayer sql={examples.newIds} {setup} start="returning" />
+
+After **values** and **insert**, the **returning** step hands back a small result: one row per new row, with
+the columns you listed after RETURNING. The database chose the ids 3 and 4, and you have them without a second
+query. RETURNING works like the column list of a SELECT over the new rows, so `RETURNING *` gives every column.
+
+<TryThis>
+
+- Click **Change the query** and replace `RETURNING id, book_id` with `RETURNING *`.
+- Add `id` to the column list and write `DEFAULT` as its value: `(id, customer_id, book_id) VALUES (DEFAULT, 3, 7)`. DEFAULT means "what this column gets when you leave it out". Does your dialect accept it?
+- Now write an id of your own instead: `VALUES (10, 3, 7)`. What does PostgreSQL say, and what do SQLite and MySQL do?
+
+</TryThis>
+
 ## Insert the result of a query
 
 Instead of VALUES you can write a **SELECT**. Every row the query returns becomes a new row. The columns of the
@@ -112,6 +133,13 @@ column such as `stock`, while SQLite stores both exactly as given. Run this and 
 
 <SqlPanel snippet={fit} fresh />
 
+The `wishlist` table shows the other differences. MySQL has no RETURNING: after the insert,
+`SELECT LAST_INSERT_ID()` gives the id of the first new row (the others follow it). SQLite has no DEFAULT inside
+VALUES; leave the column out instead. PostgreSQL's `GENERATED ALWAYS` refuses an id you write yourself, while
+SQLite and MySQL store it and carry on numbering after it. `INSERT INTO wishlist DEFAULT VALUES` adds a row made
+of defaults only (PostgreSQL and SQLite; here it fails, because `customer_id` must not be NULL).
+
 **Takeaway:** `INSERT INTO table (columns) VALUES (…), (…)` adds rows, matched to the columns by position.
 Columns you leave out become NULL (or their default), and a row that breaks a rule makes the whole statement fail.
-`INSERT … SELECT` adds the rows of a query, and you should look at that SELECT on its own first.
+`INSERT … SELECT` adds the rows of a query, and you should look at that SELECT on its own first. `RETURNING`
+hands back the new rows, ids included (not in MySQL).

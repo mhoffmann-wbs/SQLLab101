@@ -840,10 +840,16 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 		);
 	};
 
-	// The rows to insert, with the type of each value.
+	// SQLite has no DEFAULT inside VALUES, MySQL no DEFAULT VALUES.
+	if (dialect === 'sqlite' && stmt.values?.some((r) => r.some((e) => e.kind === 'default')))
+		syntaxError('DEFAULT', dialect);
+	if (dialect === 'mysql' && stmt.defaultValues) syntaxError('DEFAULT VALUES', dialect);
+
+	// The rows to insert, with the type of each value; `defaults`: positions written as DEFAULT.
 	const steps: Step[] = [];
-	const source: { cells: Cell[]; info: ColInfo[] }[] = [];
-	if (stmt.query) {
+	const source: { cells: Cell[]; info: ColInfo[]; defaults?: Set<number> }[] = [];
+	if (stmt.defaultValues) source.push({ cells: [], info: [] });
+	else if (stmt.query) {
 		const q = runQuery(stmt.query, env, { depth: 0, ctes: new Map() });
 		steps.push(...q.steps);
 		if (!fits(q.result.table.columns.length)) widthError(q.result.table.columns.length, 1);
@@ -860,7 +866,7 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 				distinct: false,
 				items: row.map((expr, j) => ({
 					kind: 'expr',
-					expr,
+					expr: expr.kind === 'default' ? { kind: 'literal', value: null } : expr,
 					alias: `v${j}`,
 					span: stmt.spans.values!
 				})),
@@ -872,7 +878,8 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 			};
 			const r = runSelect(sel, env, { depth: 0, ctes: new Map() });
 			steps.push(...r.steps.filter((s) => s.depth > 0));
-			source.push({ cells: r.result.table.rows[0].cells, info: r.result.info });
+			const defaults = new Set(row.flatMap((e, j) => (e.kind === 'default' ? [j] : [])));
+			source.push({ cells: r.result.table.rows[0].cells, info: r.result.info, defaults });
 		}
 	}
 
@@ -955,7 +962,7 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 		const given = new Set<number>();
 		const cells: Cell[] = table.columns.map((col) => col.default ?? null);
 		targets.forEach((ci, j) => {
-			if (j >= s.cells.length) return;
+			if (j >= s.cells.length || s.defaults?.has(j)) return;
 			given.add(ci);
 			cells[ci] = assign(s.cells[j], s.info[j], table.columns[ci], table.name, dialect, n + 1);
 		});
@@ -1045,7 +1052,7 @@ function insert(stmt: InsertStmt, env: Env): DmlResult {
 		columns: tableColumns(table, dialect),
 		rows: all.map((cells, i) => ({ id: idOf(i), cells }))
 	};
-	if (stmt.values) {
+	if (stmt.values || stmt.defaultValues) {
 		steps.push({
 			kind: 'values',
 			span: stmt.spans.values,

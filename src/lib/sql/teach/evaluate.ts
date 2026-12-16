@@ -290,6 +290,8 @@ export function evalTyped(e: Expr, ctx: EvalContext): Typed {
 			return T(e.value, false, undefined, true);
 		case 'currentDate':
 			return T(new Date().toISOString().slice(0, 10), false, undefined, true);
+		case 'default':
+			throw new TeachError('DEFAULT is only allowed in INSERT … VALUES', 'syntax');
 		case 'interval':
 			throw new TeachError(
 				ctx.dialect === 'mysql'

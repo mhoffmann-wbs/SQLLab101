@@ -543,6 +543,29 @@ describe('INSERT, UPDATE and DELETE', () => {
 		).toMatch(/near 'RETURNING title'/);
 	});
 
+	it('fills DEFAULT and DEFAULT VALUES from the column defaults, per dialect', () => {
+		const tables = applyScript(
+			"CREATE TABLE notes (id INT PRIMARY KEY, body TEXT DEFAULT 'none', stars INT DEFAULT 3)",
+			{ dialect: 'postgres', tables: bookshop }
+		);
+		const r = runTeach("INSERT INTO notes VALUES (1, DEFAULT, 5), (2, 'ok', DEFAULT)", {
+			dialect: 'mysql',
+			tables
+		});
+		expect(r.result.rows.map((x) => x.cells)).toEqual([
+			[1, 'none', 5],
+			[2, 'ok', 3]
+		]);
+		const err = (sql: string, dialect: Dialect) =>
+			teachError(() => runTeach(sql, { dialect, tables })).message;
+		expect(err('INSERT INTO notes VALUES (1, DEFAULT, 5)', 'sqlite')).toBe(
+			'near "DEFAULT": syntax error'
+		);
+		expect(err('INSERT INTO notes DEFAULT VALUES', 'mysql')).toMatch(/near 'DEFAULT VALUES'/);
+		expect(teachError(() => run('SELECT DEFAULT')).kind).toBe('syntax');
+		expect(teachError(() => run('UPDATE books SET stock = DEFAULT')).kind).toBe('unsupported');
+	});
+
 	const upsert =
 		"INSERT INTO books (id, title, author_id, stock) VALUES (17, 'Tide Tables', 1, 5), (3, 'A Map of Tea', 3, 20)";
 	it('decides per new row in an upsert: insert, update or skip', () => {

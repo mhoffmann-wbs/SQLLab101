@@ -35,6 +35,8 @@ export type Expr =
 	/** DATE '2024-01-05' */
 	| { kind: 'dateLiteral'; value: string }
 	| { kind: 'currentDate' }
+	/** DEFAULT in INSERT … VALUES: the column's default (or its next number). Only valid there. */
+	| { kind: 'default' }
 	/** MySQL's INTERVAL 7 DAY, only valid inside DATE_ADD / DATE_SUB. */
 	| { kind: 'interval'; value: Expr; unit: 'DAY' | 'MONTH' | 'YEAR' }
 	/** An aggregate; `arg` is missing for COUNT(*). `span` is its source text, for labels. */
@@ -192,8 +194,10 @@ export interface InsertStmt {
 	alias?: string;
 	/** The column list as written; empty means every column of the table, in order. */
 	columns: string[];
-	/** VALUES rows, or the query whose rows are inserted. */
+	/** VALUES rows (an item may be DEFAULT), or the query whose rows are inserted. */
 	values?: Expr[][];
+	/** INSERT INTO table DEFAULT VALUES: one row of defaults (PostgreSQL, SQLite). */
+	defaultValues?: boolean;
 	query?: Query;
 	/** MySQL: VALUES (…) AS new, the name of the new row in ON DUPLICATE KEY UPDATE. */
 	rowAlias?: string;

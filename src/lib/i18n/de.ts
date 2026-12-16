@@ -170,6 +170,10 @@ export default {
 		'So sieht die Tabelle {table} nach der Änderung aus: {n} Zeilen. Die Anweisung selbst gibt keine Zeilen zurück, nur wie viele sie geändert hat.',
 	'step.explainAfterOne':
 		'So sieht die Tabelle {table} nach der Änderung aus: 1 Zeile. Die Anweisung selbst gibt keine Zeilen zurück, nur wie viele sie geändert hat.',
+	'step.explainAfterReturning':
+		'So sieht die Tabelle {table} nach der Änderung aus: {n} Zeilen. Zurück gibt die Anweisung die Zeilen aus dem Schritt RETURNING.',
+	'step.explainAfterReturningOne':
+		'So sieht die Tabelle {table} nach der Änderung aus: 1 Zeile. Zurück gibt die Anweisung die Zeilen aus dem Schritt RETURNING.',
 	'step.cascade': 'ON DELETE',
 	'step.create': 'CREATE TABLE',
 	'step.alter': 'ALTER TABLE',
